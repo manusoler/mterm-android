@@ -143,7 +143,9 @@ fun KeyScreen(nav: Nav) {
                 val msg = try {
                     val remote = app.connections.get(via)
                     val cmd = Native.installCommand(line ?: "")
-                    val sshTarget = "-p ${target.port} ${target.user}@${target.host}"
+                    // Destino entre comillas y tras «--»: un espacio o un «-» al principio
+                    // no puede convertirse en otro comando ni en una opción de ssh.
+                    val sshTarget = "-p ${target.port} -- ${shellQuote("${target.user}@${target.host}")}"
                     withContext(Dispatchers.IO) {
                         remote.exec("ssh -o BatchMode=yes -o ConnectTimeout=10 $sshTarget ${shellQuote(cmd)}")
                     }
