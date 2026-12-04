@@ -69,7 +69,7 @@ fun KeyScreen(nav: Nav) {
         Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState())) {
             Text("Para entrar en un servidor con esta clave, su línea tiene que estar en ~/.ssh/authorized_keys del usuario.")
             Spacer(Modifier.height(12.dp))
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), colors = mtermCardColors()) {
                 SelectionContainer {
                     Text(line ?: "…", fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
                 }

@@ -1,5 +1,7 @@
 package es.mterm.android.ui
 
+import androidx.compose.material3.CardColors
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -63,3 +65,11 @@ fun agentIcon(state: String?): String = when (state) {
     "Exited" -> "■"
     else -> ""
 }
+
+/**
+ * Tarjetas con la superficie de mterm y el texto normal. Sin fijarlo, Card elige el
+ * texto apagado: surfaceVariant tiene el mismo color que su fondo y contentColorFor
+ * lo encuentra antes.
+ */
+@Composable
+fun mtermCardColors(): CardColors = CardDefaults.cardColors(containerColor = MtermColors.surface, contentColor = MtermColors.fg)

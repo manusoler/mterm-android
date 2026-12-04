@@ -66,6 +66,7 @@ fun ServersScreen(nav: Nav) {
                 items(servers, key = { it.id }) { s ->
                     Card(
                         Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable { nav.push(Screen.ServerHome(s.id)) },
+                        colors = mtermCardColors(),
                     ) {
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
