@@ -43,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +98,8 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     var showText by remember { mutableStateOf<String?>(null) }
     var prompt by remember { mutableStateOf<PaletteEntry?>(null) }
     var confirmEntry by remember { mutableStateOf<PaletteEntry?>(null) }
+    // Líneas que la vista está por encima del final (mirando el historial).
+    var scrolledBack by remember { mutableIntStateOf(0) }
 
     val view = remember {
         TerminalView(context, object : TerminalView.Callbacks {
@@ -131,7 +134,11 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
 
     LaunchedEffect(fontSize) { view.setFontSize(fontSize) }
     LaunchedEffect(session) {
-        session.screen.collect { view.setSnapshot(session.snapshot()) }
+        session.screen.collect {
+            val snap = session.snapshot()
+            view.setSnapshot(snap)
+            scrolledBack = snap?.scrollOffset ?: 0
+        }
     }
     LaunchedEffect(session) {
         session.messages.collect { m ->
@@ -218,6 +225,19 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             StatusBanner(status, compact, onRetry = { session.retry() }, onBack = { nav.pop() })
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+                // En el historial, que se note y que se pueda volver al final de un toque.
+                if (scrolledBack > 0 && !session.isShell) {
+                    Text(
+                        "↓ Abajo ($scrolledBack ${if (scrolledBack == 1) "línea" else "líneas"})",
+                        color = MtermColors.bg,
+                        fontSize = 13.sp,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MtermColors.accent)
+                            .clickable { session.command("view.bottom") }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
             }
             ExtraKeys(
                 mods, onKey = { view.sendKey(it) }, onText = { session.input(KeyEncoder.text(it, mods.take())) }, onPaste = ::paste,
