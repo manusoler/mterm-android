@@ -218,11 +218,20 @@ where
     Ok(Attached { host, session, view, tx })
 }
 
+/// Columnas o filas máximas de una pantalla que se acepta del daemon (de sobra para
+/// cualquier terminal real).
+const MAX_DIM: u16 = 1000;
+
 /// Aplica un mensaje del daemon a la vista y dice qué cambió.
 fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
     let mut v = view.lock().unwrap();
     match msg {
         ServerMsg::Frame(f) => {
+            // Un daemon roto o malicioso podría pedir una pantalla de 65535×65535,
+            // decenas de GB que tumbarían la app al reservarlos: se ignora.
+            if f.cols > MAX_DIM || f.rows > MAX_DIM {
+                return None;
+            }
             let pane = f.pane;
             let rows = v.panes.entry(pane).or_default().apply_owned(*f);
             Some(Update::Screen { pane, rows })
@@ -301,6 +310,19 @@ mod tests {
         assert_eq!(urx.recv().await, Some(Update::SessionEnded));
         assert_eq!(urx.recv().await, Some(Update::Disconnected(None)));
         fake.await.unwrap();
+    }
+
+    #[test]
+    fn pantalla_gigante_se_ignora() {
+        let view = Mutex::new(View::default());
+        let ServerMsg::Frame(mut f) = frame(1, "x") else { unreachable!() };
+        f.full = false;
+        f.cols = u16::MAX;
+        f.rows = u16::MAX;
+        assert_eq!(apply(&view, ServerMsg::Frame(f)), None);
+        assert!(view.lock().unwrap().panes.is_empty());
+        // Una normal sí entra.
+        assert!(apply(&view, frame(1, "hola")).is_some());
     }
 
     #[tokio::test]
