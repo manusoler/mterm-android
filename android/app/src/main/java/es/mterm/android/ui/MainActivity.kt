@@ -37,7 +37,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        handleIntent(intent)
+        // Recreada tras morir el proceso: se vuelve a donde se estaba (y el intent, que Android
+        // entrega otra vez, ya se atendió la primera vez).
+        val saved = savedInstanceState?.getStringArrayList(STATE_NAV)
+        if (saved != null) nav.restore(saved) else handleIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(STATE_NAV, nav.save())
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -62,7 +70,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (current === this) current = null
-        if (isFinishing) nav.closeAll()
+        // Al recrearse por un cambio de configuración la nueva actividad reabre lo guardado.
+        if (isFinishing || isChangingConfigurations) nav.closeAll()
         super.onDestroy()
     }
 
@@ -70,6 +79,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SERVER = "server"
         const val EXTRA_SESSION = "session"
         const val EXTRA_PANE = "pane"
+        private const val STATE_NAV = "nav"
 
         /** Para saber qué se está viendo desde el servicio de avisos. */
         @Volatile var current: MainActivity? = null

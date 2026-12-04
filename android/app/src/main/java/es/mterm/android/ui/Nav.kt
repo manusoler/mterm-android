@@ -42,6 +42,42 @@ class Nav {
     /** La terminal que se está viendo (para no avisar de lo que ya está a la vista). */
     fun visibleTerminal(): TerminalSession? = (stack.lastOrNull() as? Screen.Terminal)?.session
 
+    /**
+     * La pila como texto, para `onSaveInstanceState`: si Android mata el proceso en segundo
+     * plano, al volver se reabre lo que se estaba viendo.
+     */
+    fun save(): ArrayList<String> = ArrayList(
+        stack.mapNotNull { s ->
+            when (s) {
+                Screen.Servers -> null
+                is Screen.EditServer -> "edit:${s.id ?: ""}"
+                is Screen.ServerHome -> "home:${s.id}"
+                // Una shell suelta no se puede retomar (al reabrirla sería otra): se queda en la ficha.
+                is Screen.Terminal -> (s.session.target as? Target.Mterm)?.let { "term:${s.session.server.id}:${it.session}" }
+                Screen.Key -> "key"
+                Screen.Settings -> "settings"
+            }
+        },
+    )
+
+    /** Rehace la pila guardada por [save]; se salta lo que ya no existe (un servidor borrado). */
+    fun restore(saved: List<String>) {
+        val servers = MtermApp.instance.servers
+        for (e in saved) {
+            val (kind, rest) = e.split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+            when (kind) {
+                "edit" -> if (rest.isEmpty() || servers.get(rest) != null) push(Screen.EditServer(rest.ifEmpty { null }))
+                "home" -> if (servers.get(rest) != null) push(Screen.ServerHome(rest))
+                "term" -> {
+                    val (id, session) = rest.split(":", limit = 2).takeIf { it.size == 2 } ?: continue
+                    servers.get(id)?.let { openTerminal(it, Target.Mterm(session)) }
+                }
+                "key" -> push(Screen.Key)
+                "settings" -> push(Screen.Settings)
+            }
+        }
+    }
+
     fun closeAll() {
         stack.filterIsInstance<Screen.Terminal>().forEach { it.session.close() }
     }
