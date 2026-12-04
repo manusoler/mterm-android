@@ -1,0 +1,260 @@
+//! De extremo a extremo por SSH de verdad: un servidor de russh dentro del
+//! test (en 127.0.0.1, puerto efímero) que contesta a `mterm --version`, a
+//! `mterm proxy` con un daemon de mentira y a `shell` con eco. Cubre lo que la
+//! app hace contra un servidor: huella, autenticación, canales, protocolo y réplica.
+
+use mterm_mobile_core::protocol::{ClientMsg, Frame, Layout, Line, PaneRect, ServerMsg, SessionInfo, TabInfo, PROTOCOL_VERSION};
+use mterm_mobile_core::ssh::{Auth, ConnectError, HostKeyPolicy, HostKeyProblem, Remote, Server};
+use mterm_mobile_core::{daemon, keys, shell, Update};
+use russh::keys::{PrivateKey, PublicKey};
+use russh::server::{self, Msg, Server as _, Session};
+use russh::{Channel, ChannelId, ChannelMsg};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::BufReader;
+use tokio::sync::mpsc;
+use vt::{Cell, Cursor, Modes, MouseMode, Style};
+
+#[derive(Clone)]
+struct TestServer {
+    allowed: PublicKey,
+    channels: Arc<Mutex<HashMap<ChannelId, Channel<Msg>>>>,
+    commands: Arc<Mutex<Vec<String>>>,
+}
+
+impl server::Server for TestServer {
+    type Handler = Self;
+    fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Self {
+        self.clone()
+    }
+}
+
+impl server::Handler for TestServer {
+    type Error = russh::Error;
+
+    async fn auth_publickey(&mut self, _user: &str, key: server::VerifiedPublicKey<'_>) -> Result<server::Auth, Self::Error> {
+        // Solo los datos: el comentario de la clave no viaja por la red.
+        Ok(if key.public_key.key_data() == self.allowed.key_data() { server::Auth::Accept } else { server::Auth::reject() })
+    }
+
+    async fn auth_password(&mut self, _user: &str, password: &str) -> Result<server::Auth, Self::Error> {
+        Ok(if password == "secreto" { server::Auth::Accept } else { server::Auth::reject() })
+    }
+
+    async fn channel_open_session(&mut self, channel: Channel<Msg>, reply: server::ChannelOpenHandle, _: &mut Session) -> Result<(), Self::Error> {
+        self.channels.lock().unwrap().insert(channel.id(), channel);
+        reply.accept().await;
+        Ok(())
+    }
+
+    async fn exec_request(&mut self, id: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+        session.channel_success(id)?;
+        let cmd = String::from_utf8_lossy(data).into_owned();
+        self.commands.lock().unwrap().push(cmd.clone());
+        let Some(ch) = self.channels.lock().unwrap().remove(&id) else { return Ok(()) };
+        if cmd.ends_with("mterm proxy") {
+            tokio::spawn(fake_daemon(ch));
+        } else {
+            tokio::spawn(async move {
+                if cmd.contains("--version") {
+                    let _ = ch.data_bytes(b"mterm 0.1.0\n".to_vec()).await;
+                }
+                let _ = ch.exit_status(0).await;
+                let _ = ch.eof().await;
+                let _ = ch.close().await;
+            });
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn pty_request(&mut self, id: ChannelId, _: &str, _: u32, _: u32, _: u32, _: u32, _: &[(russh::Pty, u32)], session: &mut Session) -> Result<(), Self::Error> {
+        session.channel_success(id)?;
+        Ok(())
+    }
+
+    async fn shell_request(&mut self, id: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
+        session.channel_success(id)?;
+        let Some(mut ch) = self.channels.lock().unwrap().remove(&id) else { return Ok(()) };
+        tokio::spawn(async move {
+            let _ = ch.data_bytes(b"\x1b[32m$\x1b[0m ".to_vec()).await;
+            while let Some(msg) = ch.wait().await {
+                if let ChannelMsg::Data { data } = msg {
+                    let mut out = b"eco:".to_vec();
+                    out.extend_from_slice(&data);
+                    out.extend_from_slice(b"\r\n");
+                    let _ = ch.data_bytes(out).await;
+                }
+            }
+        });
+        Ok(())
+    }
+}
+
+fn frame(text: &str) -> ServerMsg {
+    let cells = text.chars().map(|ch| Cell { ch, ..Cell::default() }).collect();
+    ServerMsg::Frame(Box::new(Frame {
+        pane: 1,
+        full: true,
+        cols: 20,
+        rows: 1,
+        styles_base: 0,
+        new_styles: vec![Style::default()],
+        lines: vec![(0, Line { cells, wrapped: false })],
+        cursor: Cursor::default(),
+        modes: Modes::CURSOR_VISIBLE,
+        mouse: MouseMode::None,
+        alt_screen: false,
+        title: None,
+        scroll_offset: 0,
+        scrollback_len: 0,
+        search_match: None,
+        kitty_keyboard: 0,
+    }))
+}
+
+/// Lo justo de mtermd: sesiones, y una sesión que repite lo que se teclea.
+async fn fake_daemon(ch: Channel<Msg>) {
+    let (r, mut w) = tokio::io::split(ch.into_stream());
+    let mut r = BufReader::new(r);
+    match protocol::io::read::<ClientMsg, _>(&mut r).await {
+        Ok(Some(ClientMsg::ListSessions)) => {
+            let s = SessionInfo { name: "trabajo".into(), clients: 1, tabs: 2, panes: 3 };
+            let _ = protocol::io::write(&mut w, &ServerMsg::Sessions(vec![s])).await;
+        }
+        Ok(Some(ClientMsg::Hello { session, .. })) => {
+            let welcome = ServerMsg::Welcome { version: PROTOCOL_VERSION, session, pane: 1, host: "servidor-de-prueba".into() };
+            let layout = Layout { cols: 20, rows: 1, tabs: vec![TabInfo { id: 1, title: "uno".into(), active: true, agent: None }], panes: vec![PaneRect { pane: 1, x: 0, y: 0, w: 20, h: 1 }], focus: 1, zoomed: false };
+            let _ = protocol::io::write(&mut w, &welcome).await;
+            let _ = protocol::io::write(&mut w, &ServerMsg::Layout(layout)).await;
+            let _ = protocol::io::write(&mut w, &frame("$ ")).await;
+            while let Ok(Some(msg)) = protocol::io::read::<ClientMsg, _>(&mut r).await {
+                match msg {
+                    ClientMsg::Input { data, .. } => {
+                        let _ = protocol::io::write(&mut w, &frame(&format!("$ {}", String::from_utf8_lossy(&data).trim()))).await;
+                    }
+                    ClientMsg::Detach => break,
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    use tokio::io::AsyncWriteExt;
+    let _ = w.shutdown().await;
+}
+
+async fn start(allowed: PublicKey) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let config = Arc::new(server::Config {
+        keys: vec![PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519).unwrap()],
+        auth_rejection_time: Duration::from_millis(10),
+        auth_rejection_time_initial: Some(Duration::from_millis(0)),
+        ..Default::default()
+    });
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let mut srv = TestServer { allowed, channels: Default::default(), commands: commands.clone() };
+    tokio::spawn(async move {
+        let _ = srv.run_on_socket(config, &listener).await;
+    });
+    (port, commands)
+}
+
+fn known_hosts(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("mterm-e2e-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+async fn next_screen(rx: &mut mpsc::UnboundedReceiver<Update>) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("sin noticias del servidor") {
+            Some(Update::Screen { .. }) => return,
+            Some(_) => {}
+            None => panic!("canal cerrado"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn ssh_huella_daemon_y_shell() {
+    let key = Arc::new(keys::generate("prueba@movil").unwrap());
+    let (port, commands) = start(key.public_key().clone()).await;
+    let server = Server { host: "127.0.0.1".into(), port, user: "manu".into() };
+    let kh = known_hosts("ok");
+    let policy = |accept: Option<String>| HostKeyPolicy { known_hosts: kh.clone(), accept };
+
+    // Servidor desconocido: no se conecta y da la huella para preguntar.
+    let fp = match Remote::connect(&server, Auth::Key(key.clone()), policy(None)).await {
+        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint })) => fingerprint,
+        other => panic!("se esperaba servidor desconocido, no {:?}", other.err()),
+    };
+    assert!(fp.starts_with("SHA256:"));
+    // Aceptada: conecta y la recuerda; la próxima vez ya no pregunta.
+    Remote::connect(&server, Auth::Key(key.clone()), policy(Some(fp.clone()))).await.unwrap().close().await;
+    // (russh deja una línea en blanco delante al crear el fichero.)
+    assert!(std::fs::read_to_string(&kh).unwrap().trim_start().starts_with(&format!("[127.0.0.1]:{port} ssh-ed25519 ")));
+    let remote = Remote::connect(&server, Auth::Key(key.clone()), policy(None)).await.unwrap();
+
+    assert_eq!(remote.mterm_version().await.unwrap().as_deref(), Some("mterm 0.1.0"));
+
+    let sessions = daemon::list_sessions(remote.proxy().await.unwrap()).await.unwrap();
+    assert_eq!((sessions[0].name.as_str(), sessions[0].panes), ("trabajo", 3));
+
+    // Attach: pantalla inicial, teclas, y la pantalla responde.
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let a = daemon::attach(remote.proxy().await.unwrap(), "trabajo", 20, 1, tx).await.unwrap();
+    assert_eq!(a.host, "servidor-de-prueba");
+    next_screen(&mut rx).await;
+    a.input(b"ls\r".to_vec());
+    next_screen(&mut rx).await;
+    assert_eq!(a.view.lock().unwrap().panes[&1].text(), "$ ls");
+    assert_eq!(a.view.lock().unwrap().layout.tabs[0].title, "uno");
+    a.detach();
+
+    // Shell normal: el eco pasa por la emulación VT del móvil.
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let sh = shell::open(&remote, 30, 4, tx).await.unwrap();
+    next_screen(&mut rx).await;
+    sh.input(b"hola".to_vec());
+    next_screen(&mut rx).await;
+    let text = mterm_mobile_core::screen::Snapshot::from_terminal(&Default::default(), &sh.term.lock().unwrap()).text();
+    assert_eq!(text, "$ eco:hola");
+
+    remote.install_key("ssh-ed25519 AAAA prueba").await.unwrap();
+    assert!(commands.lock().unwrap().iter().any(|c| c.contains("authorized_keys") && c.contains("ssh-ed25519 AAAA prueba")));
+    // Comillas en la clave: se rechaza antes de mandar nada.
+    assert!(remote.install_key("ssh-ed25519 'x").await.is_err());
+    remote.close().await;
+}
+
+#[tokio::test]
+async fn autenticacion_y_clave_cambiada() {
+    let key = Arc::new(keys::generate("bueno").unwrap());
+    let (port, _) = start(key.public_key().clone()).await;
+    let server = Server { host: "127.0.0.1".into(), port, user: "manu".into() };
+    let kh = known_hosts("auth");
+    let fp = match Remote::connect(&server, Auth::Key(key.clone()), HostKeyPolicy { known_hosts: kh.clone(), accept: None }).await {
+        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint })) => fingerprint,
+        _ => panic!(),
+    };
+    let ok = |accept: Option<String>| HostKeyPolicy { known_hosts: kh.clone(), accept };
+
+    // La clave buena entra; otra, no. La contraseña buena entra; la mala, no.
+    assert!(Remote::connect(&server, Auth::Key(key.clone()), ok(Some(fp.clone()))).await.is_ok());
+    let otra = Arc::new(keys::generate("malo").unwrap());
+    assert!(matches!(Remote::connect(&server, Auth::Key(otra), ok(Some(fp.clone()))).await, Err(ConnectError::AuthRejected)));
+    assert!(Remote::connect(&server, Auth::Password("secreto".into()), ok(None)).await.is_ok());
+    assert!(matches!(Remote::connect(&server, Auth::Password("nop".into()), ok(None)).await, Err(ConnectError::AuthRejected)));
+
+    // El known_hosts dice otra clave para este servidor: bloqueo, aunque se "acepte".
+    let falsa = keys::generate("x").unwrap().public_key().to_openssh().unwrap();
+    std::fs::write(&kh, format!("[127.0.0.1]:{port} {falsa}\n")).unwrap();
+    match Remote::connect(&server, Auth::Key(key.clone()), ok(Some(fp.clone()))).await {
+        Err(ConnectError::HostKey(HostKeyProblem::Changed { fingerprint })) => assert_eq!(fingerprint, fp),
+        other => panic!("se esperaba clave cambiada, no {:?}", other.err()),
+    }
+}
