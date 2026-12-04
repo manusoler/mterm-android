@@ -19,7 +19,7 @@
 - [x] Claves: generación, Keystore; alta en servidores según ADR 0004 (copiar línea/comando, compartir, contraseña, vía otro servidor).
 - [x] Prueba de extremo a extremo en `cargo test` (`crates/core/tests/e2e.rs`): servidor russh dentro del test, con daemon de mentira y shell con eco.
 - [x] Probado en el emulador (AVD propio `mterm-api35`, x86_64): claves, alta de servidor, huella real contra el sshd del PC (coincide con `ssh-keyscan`), pantalla de clave rechazada, vista previa de la terminal. APK release (R8): 10 MB; la de depuración, 30 MB.
-- [ ] Probar la terminal contra un servidor de verdad: falta autorizar la clave del móvil en uno.
+- [x] Probado contra un servidor de verdad (04-12-2026: emulador → sshd y daemon de mterm del PC): sesiones y agentes reales, sesión nueva, teclado (16×36 con el teclado en pantalla), pane único con un split hecho desde el PC y flechas para cambiar de pane, y aviso de un agente que llega al momento por `WatchAgents`.
 
 ## A2 · Uso diario ✅
 
@@ -38,4 +38,4 @@ Con un daemon anterior la app funciona igual que antes: splits repartidos y avis
       enseña solo su pane enfocado a pantalla completa; el PC recupera sus splits al volver a mandar.
 - [x] Canal de eventos de agentes (`WatchAgents`): la lista al conectar y en cada cambio. El servicio
       de avisos lo usa en vez de sondear `ListAgents`.
-- [ ] Instalar el mterm nuevo en los servidores (`./install.sh` y `mterm upgrade`) para que la app lo aproveche.
+- [x] mterm nuevo instalado en el PC (`./install.sh`, `mterm upgrade` en caliente). En los demás servidores, lo mismo cuando toque.
