@@ -1,0 +1,296 @@
+//! Las funciones `extern "system"` que ve Java. Solo convierten tipos y errores;
+//! la lógica está en [`crate::bridge`].
+//!
+//! Clase: `es.mterm.android.core.Native` (métodos `@JvmStatic external`).
+
+#![allow(non_snake_case)]
+
+use crate::bridge::{self, ConnH, ConnectArgs, Failure, RemoteH, Res};
+use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::{jboolean, jint, jintArray, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::JNIEnv;
+use std::sync::Arc;
+use std::time::Duration;
+
+const EXCEPTION: &str = "es/mterm/android/core/MtermException";
+
+// ── Handles: un `Arc<T>` como puntero ──
+
+fn into_handle<T>(v: T) -> jlong {
+    Arc::into_raw(Arc::new(v)) as jlong
+}
+
+/// Una referencia propia al objeto del handle (no lo consume).
+fn get<T>(h: jlong) -> Option<Arc<T>> {
+    if h == 0 {
+        return None;
+    }
+    let p = h as *const T;
+    // SAFETY: `h` salió de `into_handle::<T>` y Kotlin no lo usa tras `free`.
+    unsafe {
+        Arc::increment_strong_count(p);
+        Some(Arc::from_raw(p))
+    }
+}
+
+/// Suelta la referencia del handle (el objeto vive mientras otra llamada lo use).
+fn free<T>(h: jlong) {
+    if h != 0 {
+        // SAFETY: ídem; se llama una sola vez por handle.
+        unsafe { drop(Arc::from_raw(h as *const T)) }
+    }
+}
+
+// ── Conversión de tipos y errores ──
+
+fn throw(env: &mut JNIEnv, f: Failure) {
+    let _ = env.throw_new(EXCEPTION, format!("{}\n{}", f.kind, f.detail));
+}
+
+fn string(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    env.get_string(s).ok().map(Into::into)
+}
+
+fn jstr(env: &mut JNIEnv, s: &str) -> jstring {
+    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Resultado con valor → valor o excepción (y un valor nulo de relleno).
+fn ret<T>(env: &mut JNIEnv, r: Res<T>, ok: impl FnOnce(&mut JNIEnv, T) -> jlong) -> jlong {
+    match r {
+        Ok(v) => ok(env, v),
+        Err(f) => {
+            throw(env, f);
+            0
+        }
+    }
+}
+
+fn ret_str(env: &mut JNIEnv, r: Res<String>) -> jstring {
+    match r {
+        Ok(s) => jstr(env, &s),
+        Err(f) => {
+            throw(env, f);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+fn closed() -> Failure {
+    Failure { kind: "error", detail: "conexión cerrada".into() }
+}
+
+// ───────────────────────────── Claves ─────────────────────────────
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_generateKey(mut env: JNIEnv, _: JClass, comment: JString) -> jstring {
+    let comment = string(&mut env, &comment).unwrap_or_default();
+    let r = bridge::generate_key(&comment);
+    ret_str(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_publicLine(mut env: JNIEnv, _: JClass, pem: JString, passphrase: JString, restricted: jboolean) -> jstring {
+    let pem = string(&mut env, &pem).unwrap_or_default();
+    let pass = string(&mut env, &passphrase);
+    let r = bridge::public_line(&pem, pass.as_deref(), restricted == JNI_TRUE);
+    ret_str(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_installCommand(mut env: JNIEnv, _: JClass, line: JString) -> jstring {
+    let line = string(&mut env, &line).unwrap_or_default();
+    jstr(&mut env, &bridge::install_command(&line))
+}
+
+// ───────────────────────────── Servidores ─────────────────────────────
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connect(
+    mut env: JNIEnv,
+    _: JClass,
+    host: JString,
+    port: jint,
+    user: JString,
+    key_pem: JString,
+    password: JString,
+    known_hosts: JString,
+    accept: JString,
+) -> jlong {
+    let host = string(&mut env, &host).unwrap_or_default();
+    let user = string(&mut env, &user).unwrap_or_default();
+    let key_pem = string(&mut env, &key_pem);
+    let password = string(&mut env, &password);
+    let known_hosts = string(&mut env, &known_hosts).unwrap_or_default();
+    let accept = string(&mut env, &accept);
+    let r = bridge::connect(ConnectArgs {
+        host: &host,
+        port: port.clamp(1, 65535) as u16,
+        user: &user,
+        key_pem: key_pem.as_deref(),
+        password: password.as_deref(),
+        known_hosts: &known_hosts,
+        accept: accept.as_deref(),
+    });
+    ret(&mut env, r, |_, h| into_handle(h))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_remoteMtermVersion(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.mterm_version());
+    match r {
+        Ok(Some(v)) => jstr(&mut env, &v),
+        Ok(None) => std::ptr::null_mut(),
+        Err(f) => {
+            throw(&mut env, f);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_remoteListSessions(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.list_sessions());
+    ret_str(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_remoteListAgents(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.list_agents());
+    ret_str(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_remoteInstallKey(mut env: JNIEnv, _: JClass, h: jlong, line: JString) {
+    let line = string(&mut env, &line).unwrap_or_default();
+    if let Err(f) = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.install_key(&line)) {
+        throw(&mut env, f);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_remoteExec(mut env: JNIEnv, _: JClass, h: jlong, command: JString) -> jstring {
+    let command = string(&mut env, &command).unwrap_or_default();
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.exec(&command));
+    ret_str(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_remoteIsClosed(_env: JNIEnv, _: JClass, h: jlong) -> jboolean {
+    match get::<RemoteH>(h) {
+        Some(r) if !r.is_closed() => JNI_FALSE,
+        _ => JNI_TRUE,
+    }
+}
+
+/// Cierra la conexión SSH y suelta el handle.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_remoteClose(_env: JNIEnv, _: JClass, h: jlong) {
+    if let Some(r) = get::<RemoteH>(h) {
+        r.close();
+    }
+    free::<RemoteH>(h);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_attach(mut env: JNIEnv, _: JClass, h: jlong, session: JString, cols: jint, rows: jint) -> jlong {
+    let session = string(&mut env, &session).unwrap_or_else(|| "default".into());
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.attach(&session, cols.max(1) as u16, rows.max(1) as u16));
+    ret(&mut env, r, |_, c| into_handle(c))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_openShell(mut env: JNIEnv, _: JClass, h: jlong, cols: jint, rows: jint) -> jlong {
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.open_shell(cols.max(1) as u16, rows.max(1) as u16));
+    ret(&mut env, r, |_, c| into_handle(c))
+}
+
+// ───────────────────────────── Conexiones ─────────────────────────────
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connInput(env: JNIEnv, _: JClass, h: jlong, data: JByteArray) {
+    if let (Some(c), Ok(bytes)) = (get::<ConnH>(h), env.convert_byte_array(&data)) {
+        c.input(bytes);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connResize(_env: JNIEnv, _: JClass, h: jlong, cols: jint, rows: jint) {
+    if let Some(c) = get::<ConnH>(h) {
+        c.resize(cols.max(1) as u16, rows.max(1) as u16);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connSetActive(_env: JNIEnv, _: JClass, h: jlong, active: jboolean) {
+    if let Some(c) = get::<ConnH>(h) {
+        c.set_active(active == JNI_TRUE);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connCommand(mut env: JNIEnv, _: JClass, h: jlong, text: JString) -> jboolean {
+    let text = string(&mut env, &text).unwrap_or_default();
+    match get::<ConnH>(h) {
+        Some(c) if c.command(&text) => JNI_TRUE,
+        _ => JNI_FALSE,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connIsShell(_env: JNIEnv, _: JClass, h: jlong) -> jboolean {
+    match get::<ConnH>(h) {
+        Some(c) if c.is_shell() => JNI_TRUE,
+        _ => JNI_FALSE,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connHost(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    match get::<ConnH>(h).and_then(|c| c.host()) {
+        Some(host) => jstr(&mut env, &host),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Bloquea hasta `timeout_ms`; `null` si no pasó nada.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connPoll(mut env: JNIEnv, _: JClass, h: jlong, timeout_ms: jint) -> jstring {
+    let Some(c) = get::<ConnH>(h) else { return jstr(&mut env, r#"[{"t":"disconnected","error":null}]"#) };
+    match c.poll(Duration::from_millis(timeout_ms.max(0) as u64)) {
+        Some(json) => jstr(&mut env, &json),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Foto empaquetada (`bridge::pack`) del pane (0 = enfocado); `null` si aún no hay.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connSnapshot(env: JNIEnv, _: JClass, h: jlong, pane: jint) -> jintArray {
+    let Some(s) = get::<ConnH>(h).and_then(|c| c.snapshot(pane.max(0) as u32)) else { return std::ptr::null_mut() };
+    let packed = bridge::pack(&s);
+    let Ok(arr) = env.new_int_array(packed.len() as i32) else { return std::ptr::null_mut() };
+    if env.set_int_array_region(&arr, 0, &packed).is_err() {
+        return std::ptr::null_mut();
+    }
+    arr.into_raw()
+}
+
+/// Texto de la pantalla del pane (copiar).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connText(mut env: JNIEnv, _: JClass, h: jlong, pane: jint) -> jstring {
+    let text = get::<ConnH>(h).and_then(|c| c.snapshot(pane.max(0) as u32)).map(|s| s.text()).unwrap_or_default();
+    jstr(&mut env, &text)
+}
+
+/// Se desconecta (la sesión sigue en el servidor) y suelta el handle.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connClose(_env: JNIEnv, _: JClass, h: jlong) {
+    if let Some(c) = get::<ConnH>(h) {
+        c.close();
+    }
+    free::<ConnH>(h);
+}

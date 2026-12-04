@@ -1,0 +1,366 @@
+//! La lógica del puente, sin JNI: se puede probar en el PC.
+
+use mterm_mobile_core::daemon::{self, Attached};
+use mterm_mobile_core::protocol::{Command, PaneId};
+use mterm_mobile_core::screen::{Snapshot, Theme};
+use mterm_mobile_core::shell::{self, Shell, SHELL_PANE};
+use mterm_mobile_core::ssh::{Auth, ConnectError, HostKeyPolicy, HostKeyProblem, Remote, Server};
+use mterm_mobile_core::{keys, Update};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
+
+pub fn rt() -> &'static Runtime {
+    static RT: OnceLock<Runtime> = OnceLock::new();
+    RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("mterm-net").enable_all().build().expect("runtime de tokio"))
+}
+
+/// Error con tipo, para que la interfaz sepa qué ofrecer.
+#[derive(Debug, PartialEq)]
+pub struct Failure {
+    pub kind: &'static str,
+    pub detail: String,
+}
+
+impl Failure {
+    pub fn other(e: impl std::fmt::Display) -> Self {
+        Failure { kind: "error", detail: e.to_string() }
+    }
+}
+
+impl From<anyhow::Error> for Failure {
+    fn from(e: anyhow::Error) -> Self {
+        Failure::other(format!("{e:#}"))
+    }
+}
+
+pub type Res<T> = Result<T, Failure>;
+
+// ───────────────────────────── Claves ─────────────────────────────
+
+pub fn generate_key(comment: &str) -> Res<String> {
+    Ok(keys::to_openssh(&keys::generate(comment)?)?)
+}
+
+/// Opciones con las que se recomienda dar de alta la clave del móvil (ADR 0004).
+pub const KEY_OPTIONS: &str = "no-agent-forwarding,no-X11-forwarding,no-port-forwarding";
+
+/// Línea para `authorized_keys`; con `restricted`, precedida de [`KEY_OPTIONS`].
+pub fn public_line(pem: &str, passphrase: Option<&str>, restricted: bool) -> Res<String> {
+    let line = keys::public_line(&keys::from_openssh(pem, passphrase)?)?;
+    Ok(if restricted { format!("{KEY_OPTIONS} {line}") } else { line })
+}
+
+/// Comando para pegar en una shell del servidor que añade la línea (si no estaba).
+pub fn install_command(line: &str) -> String {
+    format!("mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF '{line}' ~/.ssh/authorized_keys 2>/dev/null || echo '{line}' >> ~/.ssh/authorized_keys")
+}
+
+// ───────────────────────────── Servidores ─────────────────────────────
+
+pub struct RemoteH(pub Remote);
+
+pub struct ConnectArgs<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    pub user: &'a str,
+    pub key_pem: Option<&'a str>,
+    pub password: Option<&'a str>,
+    pub known_hosts: &'a str,
+    pub accept: Option<&'a str>,
+}
+
+pub fn connect(a: ConnectArgs) -> Res<RemoteH> {
+    let auth = match (a.key_pem, a.password) {
+        (_, Some(pw)) => Auth::Password(pw.to_string()),
+        (Some(pem), None) => Auth::Key(Arc::new(keys::from_openssh(pem, None)?)),
+        (None, None) => return Err(Failure::other("falta la clave o la contraseña")),
+    };
+    let server = Server { host: a.host.trim().to_string(), port: a.port, user: a.user.trim().to_string() };
+    let policy = HostKeyPolicy { known_hosts: a.known_hosts.into(), accept: a.accept.map(str::to_string) };
+    rt().block_on(Remote::connect(&server, auth, policy)).map(RemoteH).map_err(|e| match e {
+        ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint }) => Failure { kind: "hostkey-unknown", detail: fingerprint },
+        ConnectError::HostKey(HostKeyProblem::Changed { fingerprint }) => Failure { kind: "hostkey-changed", detail: fingerprint },
+        ConnectError::AuthRejected => Failure { kind: "auth", detail: "el servidor rechazó la autenticación".into() },
+        ConnectError::Other(e) => e.into(),
+    })
+}
+
+impl RemoteH {
+    pub fn mterm_version(&self) -> Res<Option<String>> {
+        Ok(rt().block_on(self.0.mterm_version())?)
+    }
+
+    pub fn list_sessions(&self) -> Res<String> {
+        let list = rt().block_on(async { daemon::list_sessions(self.0.proxy().await?).await })?;
+        serde_json::to_string(&list).map_err(Failure::other)
+    }
+
+    pub fn list_agents(&self) -> Res<String> {
+        let list = rt().block_on(async { daemon::list_agents(self.0.proxy().await?).await })?;
+        serde_json::to_string(&agents_json(&list)).map_err(Failure::other)
+    }
+
+    pub fn install_key(&self, line: &str) -> Res<()> {
+        Ok(rt().block_on(self.0.install_key(line))?)
+    }
+
+    /// Ejecuta un comando; su salida si termina bien, si no, error con su stderr.
+    pub fn exec(&self, command: &str) -> Res<String> {
+        let out = rt().block_on(self.0.exec(command))?;
+        if out.status != Some(0) {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(Failure::other(format!("salió con {:?}: {}", out.status, err.trim())));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    pub fn close(&self) {
+        rt().block_on(self.0.close());
+    }
+
+    pub fn attach(&self, session: &str, cols: u16, rows: u16) -> Res<ConnH> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let a = rt().block_on(async { daemon::attach(self.0.proxy().await?, session, cols, rows, tx).await })?;
+        Ok(ConnH::new(Kind::Mterm(a), rx))
+    }
+
+    pub fn open_shell(&self, cols: u16, rows: u16) -> Res<ConnH> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let sh = rt().block_on(shell::open(&self.0, cols, rows, tx))?;
+        Ok(ConnH::new(Kind::Shell(sh), rx))
+    }
+}
+
+/// `AgentInfo` para la interfaz: el estado como texto plano y con su etiqueta e icono.
+pub fn agents_json(list: &[mterm_mobile_core::protocol::AgentInfo]) -> Value {
+    use mterm_mobile_core::protocol::AgentState;
+    Value::Array(
+        list.iter()
+            .map(|a| {
+                let state = match a.state {
+                    AgentState::Starting => "starting",
+                    AgentState::Working => "working",
+                    AgentState::NeedsInput => "needs-input",
+                    AgentState::Idle => "idle",
+                    AgentState::Exited { code: Some(c) } if c != 0 => "error",
+                    AgentState::Exited { .. } => "exited",
+                };
+                json!({
+                    "pane": a.pane, "session": a.session, "profile": a.profile, "state": state,
+                    "label": a.state.label(), "icon": a.state.icon().to_string(), "urgency": a.state.urgency(),
+                    "since_ms": a.since_ms, "detail": a.detail, "project": a.project, "cwd": a.cwd,
+                    "branch": a.branch, "worktree": a.worktree,
+                })
+            })
+            .collect(),
+    )
+}
+
+// ───────────────────────────── Conexiones ─────────────────────────────
+
+pub enum Kind {
+    Mterm(Attached),
+    Shell(Shell),
+}
+
+pub struct ConnH {
+    pub kind: Kind,
+    rx: Mutex<mpsc::UnboundedReceiver<Update>>,
+    theme: Theme,
+}
+
+impl ConnH {
+    fn new(kind: Kind, rx: mpsc::UnboundedReceiver<Update>) -> Self {
+        ConnH { kind, rx: Mutex::new(rx), theme: Theme::default() }
+    }
+
+    pub fn input(&self, data: Vec<u8>) {
+        match &self.kind {
+            Kind::Mterm(a) => a.input(data),
+            Kind::Shell(s) => s.input(data),
+        }
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        match &self.kind {
+            Kind::Mterm(a) => a.resize(cols, rows),
+            Kind::Shell(s) => s.resize(cols, rows),
+        }
+    }
+
+    /// Primer plano (`true`) o segundo plano.
+    pub fn set_active(&self, active: bool) {
+        if let Kind::Mterm(a) = &self.kind {
+            if active { a.activate() } else { a.deactivate() }
+        }
+    }
+
+    /// Comando de mterm por nombre (`tab.new`, `pane.focus_id 3`, `view.scroll -5`…).
+    /// `false` si no se entiende o la conexión es un shell.
+    pub fn command(&self, text: &str) -> bool {
+        let Kind::Mterm(a) = &self.kind else { return false };
+        match parse_command(text) {
+            Some(c) => {
+                a.command(c);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn close(&self) {
+        match &self.kind {
+            Kind::Mterm(a) => a.detach(),
+            Kind::Shell(s) => s.close(),
+        }
+    }
+
+    pub fn is_shell(&self) -> bool {
+        matches!(self.kind, Kind::Shell(_))
+    }
+
+    /// Espera hasta `timeout` a que pase algo y devuelve todo lo pendiente, en
+    /// JSON y resumido (varias pantallas del mismo pane cuentan como una).
+    /// `None`: no pasó nada.
+    pub fn poll(&self, timeout: Duration) -> Option<String> {
+        let mut rx = self.rx.lock().unwrap();
+        let first = rt().block_on(async { tokio::time::timeout(timeout, rx.recv()).await });
+        let mut pending = match first {
+            Err(_) => return None,
+            Ok(None) => vec![Update::Disconnected(None)],
+            Ok(Some(u)) => vec![u],
+        };
+        while let Ok(u) = rx.try_recv() {
+            pending.push(u);
+        }
+        let mut screens = BTreeSet::new();
+        let mut out = Vec::new();
+        for u in pending {
+            match u {
+                Update::Screen { pane, .. } => {
+                    screens.insert(pane);
+                }
+                other => out.push(update_json(other)),
+            }
+        }
+        out.extend(screens.into_iter().map(|p| json!({"t": "screen", "pane": p})));
+        Some(Value::Array(out).to_string())
+    }
+
+    /// Foto de un pane (0 = el enfocado) para pintar.
+    pub fn snapshot(&self, pane: PaneId) -> Option<Snapshot> {
+        match &self.kind {
+            Kind::Mterm(a) => {
+                let v = a.view.lock().unwrap();
+                let pane = if pane == 0 { v.layout.focus } else { pane };
+                v.panes.get(&pane).map(|r| Snapshot::from_replica(&self.theme, r))
+            }
+            Kind::Shell(s) => Some(Snapshot::from_terminal(&self.theme, &s.term.lock().unwrap())),
+        }
+    }
+
+    pub fn host(&self) -> Option<String> {
+        match &self.kind {
+            Kind::Mterm(a) => Some(a.host.clone()),
+            Kind::Shell(_) => None,
+        }
+    }
+}
+
+/// Lo que la paleta entiende y además lo que la app manda con números.
+pub fn parse_command(text: &str) -> Option<Command> {
+    let (head, arg) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
+    let arg = arg.trim();
+    match head {
+        "pane.focus_id" => arg.parse().ok().map(Command::FocusPane),
+        "view.scroll" => arg.parse().ok().map(Command::Scroll),
+        "view.scroll_page" => arg.parse().ok().map(Command::ScrollPage),
+        "view.bottom" => Some(Command::ScrollToBottom),
+        "tab.close_at" => arg.parse::<u32>().ok().map(Command::CloseTabAt),
+        _ => mterm_mobile_core::protocol::keymap::parse_palette(text),
+    }
+}
+
+fn update_json(u: Update) -> Value {
+    use mterm_mobile_core::protocol::TermEvent;
+    match u {
+        Update::Layout(l) => json!({"t": "layout", "layout": l}),
+        Update::Screen { pane, .. } => json!({"t": "screen", "pane": pane}),
+        Update::Event { pane, event } => match event {
+            TermEvent::Bell => json!({"t": "bell", "pane": pane}),
+            TermEvent::Title(title) => json!({"t": "title", "pane": pane, "title": title}),
+            TermEvent::Notification { title, body } => json!({"t": "notification", "pane": pane, "title": title, "body": body}),
+            TermEvent::Clipboard { data, .. } => json!({"t": "clipboard", "pane": pane, "base64": data}),
+            _ => json!({"t": "other", "pane": pane}),
+        },
+        Update::Notice(text) => json!({"t": "notice", "text": text}),
+        Update::Agents(list) => json!({"t": "agents", "agents": agents_json(&list)}),
+        Update::PaneExited { pane, exit_code } => json!({"t": "exited", "pane": pane, "code": exit_code}),
+        Update::SessionEnded => json!({"t": "ended"}),
+        Update::Disconnected(error) => json!({"t": "disconnected", "error": error}),
+    }
+}
+
+/// Número de enteros de cabecera de [`pack`].
+pub const HEADER: usize = 8;
+
+/// Una `Snapshot` en un solo `int[]` (un cruce JNI): cabecera
+/// `[cols, rows, fila cursor (-1 = oculto), col cursor, flags, scroll_offset, scrollback_len, 0]`
+/// y después, `cols × rows` de cada: caracteres, fg, bg, atributos.
+pub fn pack(s: &Snapshot) -> Vec<i32> {
+    let n = s.cols as usize * s.rows as usize;
+    let mut v = Vec::with_capacity(HEADER + 4 * n);
+    let (cr, cc) = s.cursor.map(|(r, c)| (r as i32, c as i32)).unwrap_or((-1, -1));
+    v.extend([s.cols as i32, s.rows as i32, cr, cc, s.flags as i32, s.scroll_offset as i32, s.scrollback_len as i32, 0]);
+    v.extend(s.chars.iter().map(|&c| c as i32));
+    v.extend(s.fg.iter().map(|&c| c as i32));
+    v.extend(s.bg.iter().map(|&c| c as i32));
+    v.extend(s.attrs.iter().map(|&a| a as i32));
+    v
+}
+
+/// Pane de un shell, por si la interfaz lo necesita.
+pub const SHELL: PaneId = SHELL_PANE;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comandos() {
+        assert_eq!(parse_command("pane.focus_id 3"), Some(Command::FocusPane(3)));
+        assert_eq!(parse_command("view.scroll -5"), Some(Command::Scroll(-5)));
+        assert_eq!(parse_command("tab.new"), Some(Command::NewTab));
+        assert_eq!(parse_command("tab.goto 2"), Some(Command::GotoTab(1)));
+        assert_eq!(parse_command("nada de nada"), None);
+    }
+
+    #[test]
+    fn claves_y_lineas() {
+        let pem = generate_key("yo@movil").unwrap();
+        let line = public_line(&pem, None, true).unwrap();
+        assert!(line.starts_with(&format!("{KEY_OPTIONS} ssh-ed25519 ")), "{line}");
+        assert!(install_command(&line).contains(&format!("echo '{line}' >> ~/.ssh/authorized_keys")));
+    }
+
+    #[test]
+    fn empaquetado() {
+        let s = Snapshot { cols: 2, rows: 1, chars: vec![65, 66], fg: vec![1, 2], bg: vec![3, 4], attrs: vec![0, 1], cursor: Some((0, 1)), flags: 3, ..Default::default() };
+        assert_eq!(pack(&s), vec![2, 1, 0, 1, 3, 0, 0, 0, 65, 66, 1, 2, 3, 4, 0, 1]);
+    }
+
+    #[test]
+    fn servidor_que_no_existe() {
+        let dir = std::env::temp_dir().join("mterm-jni-test-kh");
+        let err = connect(ConnectArgs { host: "127.0.0.1", port: 1, user: "x", key_pem: None, password: Some("x"), known_hosts: dir.to_str().unwrap(), accept: None }).err().unwrap();
+        assert_eq!(err.kind, "error");
+    }
+}
