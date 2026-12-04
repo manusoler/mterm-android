@@ -48,6 +48,8 @@ import es.mterm.android.data.SessionInfo
 import es.mterm.android.session.Target
 import es.mterm.android.session.friendlyError
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -84,7 +86,13 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                 } else {
                     // Que el daemon no conteste (otra versión de protocolo) no impide usar un shell.
                     try {
-                        HomeState.Ready(version, SessionInfo.listFromJson(remote.listSessions()), Agent.listFromJson(remote.listAgents()))
+                        // Las dos consultas a la vez por la misma conexión: con red móvil
+                        // se nota cada ida y vuelta.
+                        coroutineScope {
+                            val sessions = async { SessionInfo.listFromJson(remote.listSessions()) }
+                            val agents = async { Agent.listFromJson(remote.listAgents()) }
+                            HomeState.Ready(version, sessions.await(), agents.await())
+                        }
                     } catch (e: MtermException) {
                         HomeState.Ready(version, emptyList(), emptyList(), e.message)
                     }
