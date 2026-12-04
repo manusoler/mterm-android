@@ -1,0 +1,68 @@
+# Diseño — mterm-android
+
+> Documento vivo. Las decisiones y su porqué, en [`adr/`](adr/). El plan, en [`ROADMAP.md`](ROADMAP.md).
+
+## Visión
+
+El móvil como **otro cliente más** de los daemons de mterm de tus servidores: no un emulador de
+terminal con SSH (ya hay muchos), sino una ventana a sesiones que viven en el servidor y a los
+agentes que corren en ellas. Lo que se hace en el móvil se ve en el PC y al revés.
+
+No abre terminales locales (ADR 0001).
+
+## Arquitectura
+
+```
+┌──────────────────────── APK ────────────────────────┐            ┌──── servidor ────┐
+│ Kotlin + Jetpack Compose                            │            │                  │
+│   servidores · sesiones · agentes · terminal        │            │                  │
+│   (Canvas) · teclado + fila de teclas extra         │            │                  │
+│        │ JNI (arrays planos)                        │            │                  │
+│ libmterm_mobile.so (Rust)                           │   SSH      │                  │
+│   ssh (russh) ── canal "mterm proxy" ───────────────┼──────────► │ mterm proxy ─►   │
+│        │         canal shell (respaldo) ────────────┼──────────► │ mtermd (sesiones,│
+│   daemon: protocol + Replica por pane               │            │ agentes)  / sh   │
+│   shell:  vt::Terminal local                        │            │                  │
+│   screen: Snapshot (celdas, ARGB, atributos)        │            │                  │
+└─────────────────────────────────────────────────────┘            └──────────────────┘
+```
+
+- **Núcleo en Rust** (`crates/core`) reutiliza tal cual los crates `protocol` (mensajes, `Replica`)
+  y `vt` (emulación) de mterm. Es testeable en el PC y se prueba contra servidores reales con
+  `mterm-probe` sin pasar por Android.
+- **SSH propio** con `russh` (ADR 0002): en Android no hay binario `ssh`. Una conexión por servidor;
+  cada sesión conectada, consulta (`ListSessions`, `ListAgents`) o shell va por su propio canal.
+- **Dos modos por servidor**, detectados al conectar (`mterm --version`):
+  1. *mterm*: cliente del protocolo; el daemon tiene el grid y manda diffs (ADR 0002 de mterm).
+  2. *shell*: pty SSH normal; el móvil emula con `vt`. No sobrevive a desconexiones.
+- **Interfaz en Kotlin + Compose** (ADR 0003). La terminal se pinta en un `Canvas` a partir de una
+  `Snapshot`: arrays planos de caracteres, colores ARGB ya resueltos y atributos. Pocos cruces JNI
+  y grandes, no un objeto por celda.
+
+## Comportamientos de móvil
+
+- **Reconexión transparente**: keepalive SSH cada 15 s; al volver a primer plano o cambiar de red se
+  reconecta y se vuelve a hacer attach (el daemon manda un frame completo). Es lo que da mosh, pero
+  gratis, porque el estado vive en el daemon.
+- **Tamaño**: en mterm manda el último cliente activo (ADR 0009 de mterm). Si escribes desde el móvil
+  la sesión pasa a su tamaño y el PC recorta; al volver al PC, recupera el suyo. La app manda
+  `Deactivate` al irse a segundo plano y `Activate` al volver.
+- **Una cosa a la vez**: en un móvil no caben splits. La vista enseña el pane enfocado a pantalla
+  completa; las pestañas y los panes se cambian con gestos o desde una lista. (Hoy el daemon reparte
+  el tamaño del cliente entre los panes de la pestaña: hará falta un modo "un pane" en el protocolo,
+  ver ROADMAP.)
+- **Teclado**: IME de Android + fila de teclas extra (Esc, Tab, Ctrl, Alt, flechas, `|`, `~`, `/`)
+  y atajos de mterm (prefijo `Ctrl+a`) en una paleta táctil.
+- **Avisos de agentes**: un servicio en primer plano opcional mantiene un canal `ListAgents`/eventos por
+  servidor y lanza una notificación cuando un agente pasa a `NeedsInput` o termina con error. Tocarla
+  abre la sesión con ese pane enfocado.
+
+## Seguridad
+
+- Clave ed25519 generada en el dispositivo; la privada, cifrada con una clave del Android Keystore.
+  Se puede importar una existente (formato OpenSSH, con frase).
+- `known_hosts` propio con confianza en el primer uso: un servidor nuevo enseña su huella SHA-256 y hay
+  que aceptarla; una clave cambiada se bloquea sin opción de "aceptar y seguir".
+- La contraseña solo para el primer contacto: la app instala su clave pública en `authorized_keys` y
+  a partir de ahí entra con clave. No se guardan contraseñas.
+- Sin puertos ni servicios propios: todo va por SSH (ADR 0008 de mterm).
