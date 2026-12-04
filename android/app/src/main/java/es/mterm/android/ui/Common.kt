@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -21,11 +22,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -105,7 +112,11 @@ fun TextPrompt(
     onDone: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var text by remember { mutableStateOf(initial) }
+    // Con el cursor al final del texto inicial, para seguir escribiendo.
+    var text by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+    val focus = remember { FocusRequester() }
+    // El campo llega enfocado y con el teclado abierto, e Intro acepta: es lo único que hay que hacer.
+    LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(title) },
@@ -118,11 +129,16 @@ fun TextPrompt(
                     label = { Text(label) },
                     singleLine = true,
                     visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-                    keyboardOptions = if (password) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+                        imeAction = if (password) ImeAction.Go else ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onAny = { if (text.text.isNotBlank()) onDone(text.text) }),
+                    modifier = Modifier.focusRequester(focus),
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onDone(text) }, enabled = text.isNotBlank()) { Text(confirm) } },
+        confirmButton = { TextButton(onClick = { onDone(text.text) }, enabled = text.text.isNotBlank()) { Text(confirm) } },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
     )
 }
