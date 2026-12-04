@@ -12,11 +12,11 @@
 
 ## A1 · APK mínima
 
-- [ ] Toolchain: Android SDK + NDK, `cargo-ndk`, targets `aarch64-linux-android` (y `x86_64` para el emulador).
+- [x] Toolchain: SDK de `~/.cache/mmusic-dev` + NDK r30, `cargo-ndk`, targets `aarch64-linux-android` y `x86_64-linux-android` (`source scripts/android-env.sh`). El núcleo compila para arm64.
 - [ ] `crates/jni`: `cdylib` con un runtime tokio; API por handles (conectar, listar, attach, input, resize, snapshot, sondeo de updates).
 - [ ] App Compose: lista de servidores, alta (host, puerto, usuario), huella del servidor, sesiones del servidor.
 - [ ] Vista de terminal: `Canvas` monoespaciado, cursor, teclado + fila de teclas extra, pegar.
-- [ ] Claves: generación, Keystore, compartir la pública, instalarla con contraseña.
+- [ ] Claves: generación, Keystore; alta en servidores según ADR 0004 (copiar línea/comando, compartir, contraseña, vía otro servidor).
 
 ## A2 · Uso diario
 

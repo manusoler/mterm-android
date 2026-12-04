@@ -24,6 +24,7 @@ cargo build                 # compilación de desarrollo (PC)
 cargo test --workspace      # tests
 cargo clippy --workspace    # no añadas avisos nuevos
 cargo run -p mterm-probe -- usuario@host info   # probar el núcleo contra un servidor real
+source scripts/android-env.sh && cargo ndk -t arm64-v8a build --release   # para Android
 ```
 
 ## Estructura
