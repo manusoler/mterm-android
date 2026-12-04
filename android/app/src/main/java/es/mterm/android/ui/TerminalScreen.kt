@@ -3,10 +3,12 @@ package es.mterm.android.ui
 import android.util.Base64
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import android.widget.Toast
 import es.mterm.android.MtermApp
+import es.mterm.android.data.Layout
 import es.mterm.android.session.Status
 import es.mterm.android.session.Target
 import es.mterm.android.session.TerminalSession
@@ -148,60 +153,77 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         session.input(KeyEncoder.paste(text, session.snapshot()?.bracketedPaste == true))
     }
 
-    Column(Modifier.fillMaxSize().background(MtermColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        // Barra superior: volver, título y pestañas.
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(MtermColors.surface)) {
-            IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-            val name = when (val t = session.target) {
-                is Target.Mterm -> t.session
-                Target.Shell -> "shell"
-            }
-            Column(Modifier.weight(1f)) {
-                Text("$name · ${session.server.label}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                title?.let { Text(it, color = MtermColors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-            val waiting = agents.count { it.needsYou }
-            if (waiting > 0) {
-                TextButton(onClick = { session.command("agent.attention") }) { Text("⚠ $waiting", color = MtermColors.yellow) }
-            }
-            IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.MoreVert, "Comandos") }
+    BoxWithConstraints(Modifier.fillMaxSize().background(MtermColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        // Con poco alto (en horizontal con el teclado abierto) no caben la barra, las pestañas
+        // y la fila de teclas extra: se deja solo esta para que quede sitio a la terminal.
+        val compact = maxHeight < 300.dp
+        val waiting = agents.count { it.needsYou }
+        val name = when (val t = session.target) {
+            is Target.Mterm -> t.session
+            Target.Shell -> "shell"
         }
-        layout?.let { l ->
-            if (!session.isShell) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    l.tabs.forEachIndexed { i, tab ->
-                        Chip(
-                            text = "${agentIcon(tab.agent).let { if (it.isEmpty()) "" else "$it " }}${i + 1} ${tab.title}".trim(),
-                            selected = tab.active,
-                            color = if (tab.agent != null) agentColor(tab.agent) else null,
-                            onClick = { session.command("tab.goto ${i + 1}") },
-                            onLongClick = {
-                                session.command("tab.goto ${i + 1}")
-                                prompt = PaletteEntry("Renombrar pestaña", "tab.rename", "Nombre")
-                            },
-                        )
-                    }
-                    IconButton(onClick = { session.command("tab.new") }) { Icon(Icons.Default.Add, "Nueva pestaña") }
-                    if (singlePane) {
-                        // Solo llega el pane enfocado: moverse por los splits por dirección.
-                        Text("pane:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
-                        for ((arrow, dir) in listOf("←" to "left", "↓" to "down", "↑" to "up", "→" to "right")) {
-                            Chip(arrow, selected = false, onClick = { session.command("pane.focus $dir") })
-                        }
-                    } else if (l.panes.size > 1) {
-                        Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
-                        l.panes.sortedWith(compareBy({ it.y }, { it.x })).forEachIndexed { i, p ->
-                            Chip("${i + 1}", selected = p.pane == l.focus, onClick = { session.command("pane.focus_id ${p.pane}") })
-                        }
-                    }
+        val tabsLayout = layout.takeUnless { session.isShell }
+
+        @Composable
+        fun TabChips(l: Layout) {
+            l.tabs.forEachIndexed { i, tab ->
+                Chip(
+                    text = "${agentIcon(tab.agent).let { if (it.isEmpty()) "" else "$it " }}${i + 1} ${tab.title}".trim(),
+                    selected = tab.active,
+                    color = if (tab.agent != null) agentColor(tab.agent) else null,
+                    onClick = { session.command("tab.goto ${i + 1}") },
+                    onLongClick = {
+                        session.command("tab.goto ${i + 1}")
+                        prompt = PaletteEntry("Renombrar pestaña", "tab.rename", "Nombre")
+                    },
+                )
+            }
+            IconButton(onClick = { session.command("tab.new") }) { Icon(Icons.Default.Add, "Nueva pestaña") }
+            if (singlePane) {
+                // Solo llega el pane enfocado: moverse por los splits por dirección.
+                Text("pane:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
+                for ((arrow, dir) in listOf("←" to "left", "↓" to "down", "↑" to "up", "→" to "right")) {
+                    Chip(arrow, selected = false, onClick = { session.command("pane.focus $dir") })
+                }
+            } else if (l.panes.size > 1) {
+                Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
+                l.panes.sortedWith(compareBy({ it.y }, { it.x })).forEachIndexed { i, p ->
+                    Chip("${i + 1}", selected = p.pane == l.focus, onClick = { session.command("pane.focus_id ${p.pane}") })
                 }
             }
         }
-        StatusBanner(status, onRetry = { session.retry() }, onBack = { nav.pop() })
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+
+        Column(Modifier.fillMaxSize()) {
+            // Barra superior: volver, título y pestañas. Sin sitio, se queda fuera: «⋮» pasa
+            // a la fila de teclas extra y se vuelve con el botón Atrás.
+            if (!compact) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(MtermColors.surface)) {
+                    IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+                    Column(Modifier.weight(1f)) {
+                        Text("$name · ${session.server.label}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        title?.let { Text(it, color = MtermColors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    if (waiting > 0) {
+                        TextButton(onClick = { session.command("agent.attention") }) { Text("⚠ $waiting", color = MtermColors.yellow) }
+                    }
+                    IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.MoreVert, "Comandos") }
+                }
+                tabsLayout?.let { l ->
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TabChips(l)
+                    }
+                }
+            }
+            StatusBanner(status, compact, onRetry = { session.retry() }, onBack = { nav.pop() })
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+            }
+            ExtraKeys(
+                mods, onKey = { view.sendKey(it) }, onText = { session.input(KeyEncoder.text(it, mods.take())) }, onPaste = ::paste,
+                onMenu = if (compact) ({ showPalette = true }) else null,
+                waiting = if (compact) waiting else 0, onAttention = { session.command("agent.attention") },
+            )
         }
-        ExtraKeys(mods, onKey = { view.sendKey(it) }, onText = { session.input(KeyEncoder.text(it, mods.take())) }, onPaste = ::paste)
     }
 
     if (showMenu) {
@@ -256,7 +278,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
 }
 
 @Composable
-private fun StatusBanner(status: Status, onRetry: () -> Unit, onBack: () -> Unit) {
+private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, onBack: () -> Unit) {
     val (text, color, action) = when (status) {
         Status.Connected -> return
         Status.Connecting -> Triple("Conectando…", MtermColors.muted, null)
@@ -273,9 +295,13 @@ private fun StatusBanner(status: Status, onRetry: () -> Unit, onBack: () -> Unit
             "Reintentar" to onRetry,
         )
     }
-    Row(Modifier.fillMaxWidth().background(color.copy(alpha = 0.18f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, color = color, modifier = Modifier.weight(1f), fontSize = 13.sp)
-        action?.let { (label, f) -> TextButton(onClick = f) { Text(label) } }
+    Row(Modifier.fillMaxWidth().background(color.copy(alpha = 0.18f)).padding(horizontal = 12.dp, vertical = if (compact) 0.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = color, modifier = Modifier.weight(1f), fontSize = 13.sp, maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+        action?.let { (label, f) ->
+            // Con poco alto, un botón más bajo que el mínimo de Material (sigue siendo ancho).
+            if (compact) Text(label, color = MtermColors.accent, fontSize = 13.sp, modifier = Modifier.clickable(onClick = f).padding(horizontal = 12.dp, vertical = 6.dp))
+            else TextButton(onClick = f) { Text(label) }
+        }
     }
 }
 
@@ -295,11 +321,20 @@ private fun Chip(text: String, selected: Boolean, color: Color? = null, onClick:
 // ───────────────────────────── Teclas extra ─────────────────────────────
 
 @Composable
-private fun ExtraKeys(mods: StickyMods, onKey: (Key) -> Unit, onText: (String) -> Unit, onPaste: () -> Unit) {
+private fun ExtraKeys(
+    mods: StickyMods,
+    onKey: (Key) -> Unit,
+    onText: (String) -> Unit,
+    onPaste: () -> Unit,
+    onMenu: (() -> Unit)? = null,
+    waiting: Int = 0,
+    onAttention: () -> Unit = {},
+) {
     @Composable
-    fun K(label: String, active: Int = 0, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    fun K(label: String, active: Int = 0, desc: String? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
         Box(
             Modifier.padding(2.dp)
+                .then(if (desc != null) Modifier.semantics { contentDescription = desc } else Modifier)
                 .clip(RoundedCornerShape(6.dp))
                 .background(
                     when (active) {
@@ -318,6 +353,8 @@ private fun ExtraKeys(mods: StickyMods, onKey: (Key) -> Unit, onText: (String) -
     Column(Modifier.fillMaxWidth().background(MtermColors.bg)) {
         HorizontalDivider(color = MtermColors.surface)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(2.dp)) {
+            onMenu?.let { K("⋮", desc = "Comandos", onClick = it) }
+            if (waiting > 0) K("⚠$waiting", desc = "$waiting agentes te necesitan", onClick = onAttention)
             K("Esc") { onKey(Key.ESC) }
             K("Ctrl", mods.ctrl, onLong = { mods.ctrl = if (mods.ctrl == 2) 0 else 2 }) { mods.ctrl = if (mods.ctrl == 0) 1 else 0 }
             K("Alt", mods.alt, onLong = { mods.alt = if (mods.alt == 2) 0 else 2 }) { mods.alt = if (mods.alt == 0) 1 else 0 }
