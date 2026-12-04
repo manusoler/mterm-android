@@ -34,6 +34,11 @@ fun MtermTheme(content: @Composable () -> Unit) {
             onSurfaceVariant = MtermColors.muted,
             surfaceContainer = MtermColors.surface,
             surfaceContainerHigh = MtermColors.surface,
+            // Tarjetas: la superficie de mterm, no el gris de serie de Material
+            // (con él, el texto apagado no llegaba al contraste mínimo).
+            surfaceContainerHighest = MtermColors.surface,
+            surfaceContainerLow = MtermColors.surface,
+            surfaceContainerLowest = MtermColors.bg,
             error = MtermColors.red,
         ),
         content = content,
