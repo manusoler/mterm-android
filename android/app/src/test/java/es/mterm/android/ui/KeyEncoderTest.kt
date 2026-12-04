@@ -38,6 +38,11 @@ class KeyEncoderTest {
     @Test
     fun pegado_entre_corchetes() {
         assertEquals("a\rb", s(KeyEncoder.paste("a\nb", false)))
-        assertEquals("\u001b[200~ab\u001b[201~", s(KeyEncoder.paste("a\u001b[201~b", true)))
+        assertEquals("\u001b[200~a[201~b\u001b[201~", s(KeyEncoder.paste("a\u001b[201~b", true)))
+        // Un fin de pegado partido en dos no se recompone: el texto no sale de los corchetes.
+        val partido = s(KeyEncoder.paste("x\u001b[20\u001b[201~1~echo MAL\n", true))
+        assertEquals("\u001b[200~x[20[201~1~echo MAL\r\u001b[201~", partido)
+        assertEquals(1, Regex("\u001b\\[201~").findAll(partido).count())
+        assertEquals("\u001b[200~a201~\u001b[201~", s(KeyEncoder.paste("a\u009b201~", true)))
     }
 }

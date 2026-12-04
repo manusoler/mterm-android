@@ -86,9 +86,15 @@ object KeyEncoder {
         else -> ch.toString()
     }
 
-    /** Pegado: entre corchetes si el programa lo pidió (sin dejar que el texto los cierre). */
+    /**
+     * Pegado: entre corchetes si el programa lo pidió, sin dejar que el texto los cierre.
+     * Fuera todos los ESC (y el CSI de 8 bits), como xterm y mterm-gui: quitar solo
+     * «ESC[201~» dejaba pasar uno partido en dos que se recomponía al quitarlo.
+     */
     fun paste(s: String, bracketed: Boolean): ByteArray {
         val text = s.replace("\r\n", "\r").replace('\n', '\r')
-        return if (bracketed) "$ESC[200~${text.replace("$ESC[201~", "")}$ESC[201~".toByteArray() else text.toByteArray()
+        if (!bracketed) return text.toByteArray()
+        val safe = text.filterNot { it == '\u001b' || it == '\u009b' }
+        return "$ESC[200~$safe$ESC[201~".toByteArray()
     }
 }
