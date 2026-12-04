@@ -49,7 +49,9 @@ fun EditServerScreen(nav: Nav, id: String?) {
     var user by remember { mutableStateOf(existing?.user ?: "") }
     var notify by remember { mutableStateOf(existing?.notify ?: false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // Hasta que Android conteste al permiso no se sabe si hay que avisar de que falta.
+    var permissionAsked by remember { mutableStateOf(existing?.notify == true || Build.VERSION.SDK_INT < 33) }
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAsked = true }
 
     val valid = host.isNotBlank() && user.isNotBlank() && port.toIntOrNull() in 1..65535
 
@@ -84,6 +86,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
                     if (it && Build.VERSION.SDK_INT >= 33) askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 })
             }
+            if (notify && permissionAsked) NotificationsOffWarning()
             Spacer(Modifier.height(24.dp))
             Button(
                 enabled = valid,

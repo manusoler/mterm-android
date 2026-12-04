@@ -3,6 +3,8 @@ package es.mterm.android.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +26,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import es.mterm.android.service.AgentWatchService
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -118,4 +125,34 @@ fun TextPrompt(
         confirmButton = { TextButton(onClick = { onDone(text) }, enabled = text.isNotBlank()) { Text(confirm) } },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
     )
+}
+
+/** ¿Puede la app enseñar notificaciones? (permiso en Android 13+ y canal no bloqueado). */
+fun notificationsAllowed(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+/**
+ * Aviso para cuando hay avisos de agentes activados pero Android no deja
+ * notificar: sin él, el servicio vigilaría sin poder avisar nunca. Se
+ * comprueba otra vez al volver de los ajustes del sistema.
+ */
+@Composable
+fun NotificationsOffWarning() {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(notificationsAllowed(context)) }
+    LifecycleResumeEffect(Unit) {
+        val now = notificationsAllowed(context)
+        if (now != allowed) {
+            allowed = now
+            AgentWatchService.sync(context)
+        }
+        onPauseOrDispose { }
+    }
+    if (allowed) return
+    Column(Modifier.padding(top = 8.dp)) {
+        Text("Las notificaciones de mterm están desactivadas en Android: así no te llegará ningún aviso.", color = MtermColors.yellow)
+        TextButton(onClick = {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            runCatching { context.startActivity(intent) }
+        }) { Text("Activar las notificaciones") }
+    }
 }

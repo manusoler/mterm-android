@@ -1,17 +1,20 @@
 package es.mterm.android.service
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import es.mterm.android.Foreground
 import es.mterm.android.MtermApp
 import es.mterm.android.R
@@ -154,6 +157,9 @@ class AgentWatchService : Service() {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
         runCatching { NotificationManagerCompat.from(this).notify(key, ALERT_ID, n) }
     }
 
@@ -178,9 +184,13 @@ class AgentWatchService : Service() {
         private const val ALERT_ID = 2
         private const val POLL_MS = 5_000
 
-        /** Arranca o para el servicio según haya servidores con avisos. */
+        /**
+         * Arranca o para el servicio según haya servidores con avisos. Sin
+         * permiso para notificar no arranca: vigilaría sin poder avisar.
+         */
         fun sync(context: Context) {
-            val any = MtermApp.instance.servers.servers.value.any { it.notify }
+            val any = MtermApp.instance.servers.servers.value.any { it.notify } &&
+                NotificationManagerCompat.from(context).areNotificationsEnabled()
             val intent = Intent(context, AgentWatchService::class.java)
             if (any) {
                 runCatching { context.startForegroundService(intent) }

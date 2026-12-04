@@ -76,6 +76,7 @@ fun SettingsScreen(nav: Nav) {
                 else "Vigilando $watched ${if (watched == 1) "servidor" else "servidores"}.",
                 color = MtermColors.muted,
             )
+            if (watched > 0) NotificationsOffWarning()
             Spacer(Modifier.height(8.dp))
             Text("Consultar cada ${interval.toInt()} s (si el mterm del servidor no sabe avisar solo)")
             Slider(interval, { interval = it }, valueRange = 10f..300f, onValueChangeFinished = {
