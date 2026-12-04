@@ -6,7 +6,10 @@ import es.mterm.android.core.Remote
 import es.mterm.android.data.DeviceKey
 import es.mterm.android.data.KnownHosts
 import es.mterm.android.data.Server
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -39,9 +42,16 @@ class Connections(private val key: DeviceKey, private val knownHosts: KnownHosts
         Remote(Native.connect(server.host, server.port, server.user, null, password, knownHosts.path, accept))
     }
 
-    /** Cierra la conexión con un servidor (p. ej. tras un error de red, para reabrirla limpia). */
+    /** Para cerrar en segundo plano: cerrar espera a las llamadas en curso, que pueden tardar. */
+    private val closer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Cierra la conexión con un servidor (p. ej. tras un error de red, para
+     * reabrirla limpia). No bloquea: se puede llamar desde el hilo principal.
+     */
     fun drop(serverId: String) {
-        open.remove(serverId)?.close()
+        val r = open.remove(serverId) ?: return
+        closer.launch { r.close() }
     }
 
     fun dropAll() {
