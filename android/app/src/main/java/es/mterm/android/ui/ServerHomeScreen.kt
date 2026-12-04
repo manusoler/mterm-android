@@ -40,11 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import es.mterm.android.MtermApp
 import es.mterm.android.core.MtermException
 import es.mterm.android.data.Agent
 import es.mterm.android.data.SessionInfo
 import es.mterm.android.session.Target
+import es.mterm.android.session.friendlyError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -130,7 +132,13 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                 is HomeState.Error -> Centered {
                     Text("No se pudo conectar", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
-                    Text(s.message, fontFamily = FontFamily.Monospace)
+                    val friendly = friendlyError(s.message)
+                    if (friendly != null) {
+                        Text(friendly.replaceFirstChar { it.uppercase() } + ".")
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    // El detalle técnico, por si hace falta buscarlo.
+                    Text(s.message, fontFamily = FontFamily.Monospace, color = MtermColors.muted, fontSize = 12.sp)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { reload++ }) { Text("Reintentar") }
                 }

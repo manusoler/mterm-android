@@ -59,6 +59,7 @@ import es.mterm.android.MtermApp
 import es.mterm.android.session.Status
 import es.mterm.android.session.Target
 import es.mterm.android.session.TerminalSession
+import es.mterm.android.session.friendlyError
 import es.mterm.android.ui.KeyEncoder.Key
 import es.mterm.android.ui.KeyEncoder.Mods
 
@@ -259,14 +260,14 @@ private fun StatusBanner(status: Status, onRetry: () -> Unit, onBack: () -> Unit
     val (text, color, action) = when (status) {
         Status.Connected -> return
         Status.Connecting -> Triple("Conectando…", MtermColors.muted, null)
-        is Status.Reconnecting -> Triple("Reconectando (${status.reason})…", MtermColors.yellow, "Ahora" to onRetry)
+        is Status.Reconnecting -> Triple("Reconectando (${friendlyError(status.reason) ?: status.reason})…", MtermColors.yellow, "Ahora" to onRetry)
         is Status.Ended -> Triple(status.reason, MtermColors.muted, "Volver" to onBack)
         is Status.Failed -> Triple(
             when (status.kind) {
                 "auth" -> "El servidor no acepta la clave del móvil"
                 "hostkey-changed" -> "¡La clave del servidor ha cambiado! (${status.message})"
                 "hostkey-unknown" -> "Servidor sin verificar: entra desde su ficha para aceptar la huella"
-                else -> status.message
+                else -> friendlyError(status.message)?.let { "No se pudo conectar: $it" } ?: status.message
             },
             MtermColors.red,
             "Reintentar" to onRetry,
