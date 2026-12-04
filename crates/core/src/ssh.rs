@@ -146,6 +146,17 @@ impl Remote {
             // la conexión murió y reconectar que quedarse colgado.
             keepalive_interval: Some(Duration::from_secs(15)),
             keepalive_max: 3,
+            // Comprimir si el servidor deja (OpenSSH ofrece zlib@openssh.com, que
+            // empieza tras autenticarse): la salida de una terminal baja 6-7 veces
+            // menos datos, y en red móvil eso se nota.
+            preferred: russh::Preferred {
+                compression: std::borrow::Cow::Borrowed(&[
+                    russh::compression::ZLIB_LEGACY,
+                    russh::compression::ZLIB,
+                    russh::compression::NONE,
+                ]),
+                ..Default::default()
+            },
             ..Default::default()
         });
         let problem = Arc::new(Mutex::new(None));
