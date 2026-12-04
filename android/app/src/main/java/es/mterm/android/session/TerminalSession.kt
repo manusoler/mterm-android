@@ -129,8 +129,22 @@ class TerminalSession(
     }
 
     fun input(data: ByteArray) {
-        val c = conn ?: return
-        runCatching { c.input(data) }
+        val sent = conn?.let { c -> runCatching { c.input(data) }.isSuccess } ?: false
+        if (!sent) lostInput()
+    }
+
+    private var lostNoticeAt = 0L
+
+    /**
+     * Lo tecleado sin conexión (reconectando) se pierde: que se sepa en el momento,
+     * no al ver que el agente no ha recibido la respuesta. Un aviso cada pocos segundos.
+     */
+    private fun lostInput() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lostNoticeAt < 3_000) return
+        lostNoticeAt = now
+        _messages.tryEmit(Message.Notice("Sin conexión: lo que escribes no se envía"))
+        _messages.tryEmit(Message.Bell)
     }
 
     /** Comando de mterm por nombre (`tab.new`, `pane.focus_id 3`…). */
