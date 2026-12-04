@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -62,7 +64,7 @@ fun SettingsScreen(nav: Nav) {
     val watched = app.servers.servers.collectAsState().value.count { it.notify }
 
     Scaffold(topBar = { BackBar("Ajustes", nav) }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp)) {
+        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Tamaño de letra: ${"%.0f".format(font)} sp", style = MaterialTheme.typography.titleSmall)
             Text("También se cambia pellizcando la terminal.", color = MtermColors.muted)
             Slider(font, { app.settings.setFontSize(it) }, valueRange = Settings.MIN_FONT..Settings.MAX_FONT)
