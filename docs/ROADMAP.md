@@ -10,24 +10,32 @@
 - [x] `Snapshot` para pintar (colores ARGB del tema de mterm-gui, inverso, anchos).
 - [x] `mterm-probe`: todo lo anterior desde el PC.
 
-## A1 · APK mínima
+## A1 · APK mínima ✅
 
 - [x] Toolchain: SDK de `~/.cache/mmusic-dev` + NDK r30, `cargo-ndk`, targets `aarch64-linux-android` y `x86_64-linux-android` (`source scripts/android-env.sh`). El núcleo compila para arm64.
-- [ ] `crates/jni`: `cdylib` con un runtime tokio; API por handles (conectar, listar, attach, input, resize, snapshot, sondeo de updates).
-- [ ] App Compose: lista de servidores, alta (host, puerto, usuario), huella del servidor, sesiones del servidor.
-- [ ] Vista de terminal: `Canvas` monoespaciado, cursor, teclado + fila de teclas extra, pegar.
-- [ ] Claves: generación, Keystore; alta en servidores según ADR 0004 (copiar línea/comando, compartir, contraseña, vía otro servidor).
+- [x] `crates/jni`: `cdylib` con un runtime tokio; API por handles (conectar, listar, attach, input, resize, snapshot, sondeo de updates). Los errores llegan como `MtermException` con tipo (`hostkey-unknown`, `hostkey-changed`, `auth`, `unsupported`, `error`).
+- [x] App Compose: lista de servidores, alta (host, puerto, usuario), huella del servidor, sesiones del servidor.
+- [x] Vista de terminal: `Canvas` monoespaciado, cursor, teclado + fila de teclas extra (Ctrl/Alt fijables), pegar.
+- [x] Claves: generación, Keystore; alta en servidores según ADR 0004 (copiar línea/comando, compartir, contraseña, vía otro servidor).
+- [x] Prueba de extremo a extremo en `cargo test` (`crates/core/tests/e2e.rs`): servidor russh dentro del test, con daemon de mentira y shell con eco.
+- [x] Probado en el emulador (AVD propio `mterm-api35`, x86_64): claves, alta de servidor, huella real contra el sshd del PC (coincide con `ssh-keyscan`), pantalla de clave rechazada, vista previa de la terminal. APK release (R8): 10 MB; la de depuración, 30 MB.
+- [ ] Probar la terminal contra un servidor de verdad: falta autorizar la clave del móvil en uno.
 
-## A2 · Uso diario
+## A2 · Uso diario ✅
 
-- [ ] Reconexión automática (red, primer plano) con estado "reconectando" visible.
-- [ ] Pestañas y panes: lista, gestos, cambiar de pane enfocado.
-- [ ] Scroll del historial con el dedo (`Command::Scroll`), búsqueda, copiar texto.
-- [ ] Paleta de comandos de mterm (nueva pestaña, lanzar agente…).
-- [ ] Panel de agentes por servidor; notificación cuando uno te necesita (servicio en primer plano opcional).
+- [x] Reconexión automática (red, primer plano, espera creciente hasta 30 s) con estado "reconectando" visible.
+- [x] Pestañas y panes: chips de pestañas (mantener pulsado: renombrar) y de panes; con `single-pane`, flechas por dirección.
+- [x] Scroll del historial con el dedo (`Command::Scroll`), pellizco para el tamaño de letra, búsqueda, copiar texto.
+- [x] Paleta de comandos de mterm (nueva pestaña, split, lanzar agente…).
+- [x] Panel de agentes por servidor; notificación cuando uno te necesita (servicio en primer plano opcional, por servidor). No avisa del pane que ya tienes delante.
 
-## Cambios que pedirá a mterm
+## Cambios en mterm (ADR 0019 de mterm) ✅
 
-- [ ] Modo "un pane" por cliente: que el daemon dé al cliente móvil solo el pane enfocado a pantalla completa
-      (sin tocar el zoom de los demás clientes).
-- [ ] Canal de eventos de agentes para un cliente sin pantalla (hoy `Watch` es por sesión y `ListAgents` es una foto).
+Sin cambiar `PROTOCOL_VERSION`: variantes nuevas al final y pregunta de capacidades (`Features`).
+Con un daemon anterior la app funciona igual que antes: splits repartidos y avisos por sondeo.
+
+- [x] Modo "un pane" por cliente (`SinglePane`): mientras el móvil manda en el tamaño, cada pestaña
+      enseña solo su pane enfocado a pantalla completa; el PC recupera sus splits al volver a mandar.
+- [x] Canal de eventos de agentes (`WatchAgents`): la lista al conectar y en cada cambio. El servicio
+      de avisos lo usa en vez de sondear `ListAgents`.
+- [ ] Instalar el mterm nuevo en los servidores (`./install.sh` y `mterm upgrade`) para que la app lo aproveche.

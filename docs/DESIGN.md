@@ -47,15 +47,17 @@ No abre terminales locales (ADR 0001).
 - **Tamaño**: en mterm manda el último cliente activo (ADR 0009 de mterm). Si escribes desde el móvil
   la sesión pasa a su tamaño y el PC recorta; al volver al PC, recupera el suyo. La app manda
   `Deactivate` al irse a segundo plano y `Activate` al volver.
-- **Una cosa a la vez**: en un móvil no caben splits. La vista enseña el pane enfocado a pantalla
-  completa; las pestañas y los panes se cambian con gestos o desde una lista. (Hoy el daemon reparte
-  el tamaño del cliente entre los panes de la pestaña: hará falta un modo "un pane" en el protocolo,
-  ver ROADMAP.)
+- **Una cosa a la vez**: en un móvil no caben splits. Al conectar, la app pregunta las capacidades
+  del daemon (`Features`, ADR 0019 de mterm). Si tiene `single-pane`, pide `SinglePane(true)`:
+  mientras el móvil manda en el tamaño, cada pestaña enseña solo el pane enfocado a pantalla completa.
+  En ese modo se cambia de pane con flechas por dirección. Con un daemon anterior, los panes se
+  reparten la pantalla y se elige uno con chips numerados.
 - **Teclado**: IME de Android + fila de teclas extra (Esc, Tab, Ctrl, Alt, flechas, `|`, `~`, `/`)
   y atajos de mterm (prefijo `Ctrl+a`) en una paleta táctil.
-- **Avisos de agentes**: un servicio en primer plano opcional mantiene un canal `ListAgents`/eventos por
-  servidor y lanza una notificación cuando un agente pasa a `NeedsInput` o termina con error. Tocarla
-  abre la sesión con ese pane enfocado.
+- **Avisos de agentes**: un servicio en primer plano opcional, activable por servidor, lanza una
+  notificación cuando un agente pasa a `NeedsInput` o termina con error. Tocarla abre la sesión con ese
+  pane enfocado. Con `watch-agents`, el servicio tiene un canal `WatchAgents` abierto y el daemon le
+  manda cada cambio. Con un daemon anterior, el servicio pregunta `ListAgents` cada *n* segundos (ajustable).
 
 ## Seguridad
 

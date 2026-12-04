@@ -10,5 +10,28 @@ App Android para usar desde el móvil las sesiones de [mterm](../mterm) de tus s
 - **Servidores sin mterm**: shell SSH normal, con la emulación VT de mterm en el móvil.
 - **Sin terminal local**, a propósito.
 
-Estado: núcleo en Rust hecho y probado desde el PC (`mterm-probe`); la app Android está por hacer.
-Ver [docs/DESIGN.md](docs/DESIGN.md) y [docs/ROADMAP.md](docs/ROADMAP.md).
+Estado: hechas la app y las fases A0–A2 del [ROADMAP](docs/ROADMAP.md). Ver también [docs/DESIGN.md](docs/DESIGN.md).
+
+## Compilar e instalar
+
+```sh
+source scripts/android-env.sh          # SDK, NDK y JDK (de ~/.cache/mmusic-dev)
+cargo test --workspace                 # núcleo, puente y prueba de extremo a extremo por SSH
+cd android
+./gradlew assembleRelease              # compila el núcleo con cargo-ndk (arm64 + x86_64) y la APK
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+La APK release va firmada con la clave de depuración: basta para instalarla en tu móvil, no para
+publicarla.
+
+## Primer uso
+
+1. **Clave del móvil**: la app genera una clave ed25519 y la guarda cifrada con el Keystore.
+2. **Añadir servidor** (host, puerto, usuario). Al conectar la primera vez, compara la huella con
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` en el servidor y acéptala.
+3. Si el servidor no acepta la clave, en «Clave del móvil» tienes la línea para `authorized_keys`,
+   restringida por defecto (sin túneles ni reenvío de agente), o el comando que la instala. También
+   puedes compartirla, instalarla con la contraseña o a través de otro servidor al que ya entres.
+4. Para aprovechar el modo de un pane por pestaña y los avisos al momento, el servidor necesita un
+   mterm con el ADR 0019 (`./install.sh` en el repo de mterm y `mterm upgrade`).
