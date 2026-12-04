@@ -84,14 +84,36 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = reportSize(w, h)
 
     override fun onDraw(canvas: Canvas) {
-        // drawRect y no drawColor: dentro de un AndroidView de Compose el lienzo
-        // no está recortado a la vista y drawColor pintaba encima de lo de alrededor.
+        // Dentro de un AndroidView de Compose el lienzo no está recortado a la
+        // vista: sin esto, una pantalla con más filas de las que caben (otro
+        // cliente manda en el tamaño) se pinta encima de lo de alrededor.
+        canvas.save()
+        canvas.clipRect(0, 0, width, height)
         bgPaint.color = defaultBg
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        val s = snapshot ?: return
+        snapshot?.let { drawSnapshot(canvas, it) }
+        canvas.restore()
+    }
+
+    /**
+     * Primera fila que se ve: si la pantalla tiene más filas de las que caben,
+     * la vista sigue al cursor (o enseña la parte de abajo si está oculto),
+     * que es donde pasan las cosas.
+     */
+    private fun firstVisibleRow(s: Snapshot): Int {
+        val fit = max(1, (height / cellH).toInt())
+        if (s.rows <= fit) return 0
+        val anchor = if (s.cursorRow in 0 until s.rows) s.cursorRow else s.rows - 1
+        return (anchor - fit + 1).coerceIn(0, s.rows - fit)
+    }
+
+    private fun drawSnapshot(canvas: Canvas, s: Snapshot) {
         val cols = s.cols
         val sb = StringBuilder()
-        for (r in 0 until s.rows) {
+        val top = firstVisibleRow(s)
+        val last = minOf(s.rows, top + (height / cellH).toInt() + 1)
+        canvas.translate(0f, -top * cellH)
+        for (r in top until last) {
             val y = r * cellH
             // Fondos por tramos.
             var c = 0
