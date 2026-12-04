@@ -913,6 +913,7 @@ dependencies = [
  "mterm-mobile-core",
  "serde_json",
  "tokio",
+ "vt",
 ]
 
 [[package]]

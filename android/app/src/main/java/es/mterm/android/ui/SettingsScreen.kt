@@ -14,12 +14,44 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import es.mterm.android.core.Native
+import es.mterm.android.core.Snapshot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import es.mterm.android.MtermApp
 import es.mterm.android.data.Settings
 import es.mterm.android.service.AgentWatchService
+
+/** Muestra de cómo se ve la terminal con la letra elegida (la pinta la emulación VT real). */
+@Composable
+private fun TerminalPreview(fontSize: Float, modifier: Modifier) {
+    val context = LocalContext.current
+    val sample = remember {
+        ("\u001b[1;32mmanu\u001b[0m:\u001b[1;34m~/app\u001b[0m$ git status\r\n" +
+            " \u001b[31mM\u001b[0m src/main.rs\r\n\u001b[32mA\u001b[0m  docs/DESIGN.md\r\n" +
+            "\u001b[7m inverso \u001b[0m \u001b[4msubrayado\u001b[0m \u001b[3mcursiva\u001b[0m \u001b[2mtenue\u001b[0m\r\n" +
+            "┌─ mterm ─┐ ✓ ● ⚠ 界\r\n\u001b[38;5;208m256 colores\u001b[0m \u001b[38;2;255;105;180mtrue color\u001b[0m\r\n$ ").toByteArray()
+    }
+    val view = remember {
+        lateinit var v: TerminalView
+        v = TerminalView(context, object : TerminalView.Callbacks {
+            override fun onGridSize(cols: Int, rows: Int) = v.setSnapshot(Snapshot(Native.preview(sample, cols, rows)))
+            override fun onInput(data: ByteArray) {}
+            override fun onScrollLines(lines: Int) {}
+            override fun onFontSize(sp: Float) {}
+            override fun onLongPress() {}
+            override fun takeMods() = KeyEncoder.Mods()
+        })
+        v.isFocusable = false
+        v
+    }
+    LaunchedEffect(fontSize) { view.setFontSize(fontSize) }
+    AndroidView(factory = { view }, modifier = modifier)
+}
 
 @Composable
 fun SettingsScreen(nav: Nav) {
@@ -34,6 +66,7 @@ fun SettingsScreen(nav: Nav) {
             Text("Tamaño de letra: ${"%.0f".format(font)} sp", style = MaterialTheme.typography.titleSmall)
             Text("También se cambia pellizcando la terminal.", color = MtermColors.muted)
             Slider(font, { app.settings.setFontSize(it) }, valueRange = Settings.MIN_FONT..Settings.MAX_FONT)
+            TerminalPreview(font, Modifier.fillMaxWidth().height(170.dp))
             Spacer(Modifier.height(24.dp))
             Text("Avisos de agentes", style = MaterialTheme.typography.titleSmall)
             Text(

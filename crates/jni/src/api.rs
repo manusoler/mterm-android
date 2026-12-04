@@ -302,3 +302,15 @@ pub extern "system" fn Java_es_mterm_android_core_Native_connClose(_env: JNIEnv,
     }
     free::<ConnH>(h);
 }
+
+/// Pantalla de muestra empaquetada (`bridge::preview`), sin conexión.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_preview(env: JNIEnv, _: JClass, data: JByteArray, cols: jint, rows: jint) -> jintArray {
+    let bytes = env.convert_byte_array(&data).unwrap_or_default();
+    let packed = bridge::preview(&bytes, cols.max(1) as u16, rows.max(1) as u16);
+    let Ok(arr) = env.new_int_array(packed.len() as i32) else { return std::ptr::null_mut() };
+    if env.set_int_array_region(&arr, 0, &packed).is_err() {
+        return std::ptr::null_mut();
+    }
+    arr.into_raw()
+}

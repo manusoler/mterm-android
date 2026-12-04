@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import es.mterm.android.MtermApp
@@ -59,10 +60,13 @@ fun EditServerScreen(nav: Nav, id: String?) {
             OutlinedTextField(name, { name = it }, label = { Text("Nombre (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
                 host, { host = it.trim() }, label = { Text("Host o IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
             )
             Row {
-                OutlinedTextField(user, { user = it.trim() }, label = { Text("Usuario") }, singleLine = true, modifier = Modifier.weight(2f))
+                OutlinedTextField(
+                    user, { user = it.trim() }, label = { Text("Usuario") }, singleLine = true, modifier = Modifier.weight(2f),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
+                )
                 Spacer(Modifier.padding(4.dp))
                 OutlinedTextField(
                     port, { port = it.filter(Char::isDigit) }, label = { Text("Puerto") }, singleLine = true, modifier = Modifier.weight(1f),

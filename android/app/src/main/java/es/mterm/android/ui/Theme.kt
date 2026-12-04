@@ -23,6 +23,8 @@ fun MtermTheme(content: @Composable () -> Unit) {
         colorScheme = darkColorScheme(
             primary = MtermColors.accent,
             onPrimary = MtermColors.bg,
+            primaryContainer = MtermColors.accent,
+            onPrimaryContainer = MtermColors.bg,
             secondary = MtermColors.green,
             background = MtermColors.bg,
             onBackground = MtermColors.fg,

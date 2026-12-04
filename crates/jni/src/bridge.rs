@@ -333,6 +333,14 @@ pub fn pack(s: &Snapshot) -> Vec<i32> {
     v
 }
 
+/// Pantalla de muestra (vista previa del tema y la letra en Ajustes): `bytes`
+/// pasados por la emulación VT de mterm, sin conexión.
+pub fn preview(bytes: &[u8], cols: u16, rows: u16) -> Vec<i32> {
+    let mut t = vt::Terminal::new(cols.max(1).into(), rows.max(1).into());
+    t.feed(bytes);
+    pack(&Snapshot::from_terminal(&Theme::default(), &t))
+}
+
 /// Pane de un shell, por si la interfaz lo necesita.
 pub const SHELL: PaneId = SHELL_PANE;
 
@@ -355,6 +363,13 @@ mod tests {
         let line = public_line(&pem, None, true).unwrap();
         assert!(line.starts_with(&format!("{KEY_OPTIONS} ssh-ed25519 ")), "{line}");
         assert!(install_command(&line).contains(&format!("echo '{line}' >> ~/.ssh/authorized_keys")));
+    }
+
+    #[test]
+    fn vista_previa() {
+        let p = preview(b"\x1b[32mok\x1b[0m", 4, 1);
+        assert_eq!(&p[..2], &[4, 1]);
+        assert_eq!(p[HEADER], 'o' as i32);
     }
 
     #[test]

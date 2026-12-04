@@ -40,6 +40,9 @@ object Native {
     @JvmStatic external fun connSnapshot(h: Long, pane: Int): IntArray?
     @JvmStatic external fun connText(h: Long, pane: Int): String
     @JvmStatic external fun connClose(h: Long)
+
+    /** Pantalla de muestra: `data` pasado por la emulación VT, sin conexión. */
+    @JvmStatic external fun preview(data: ByteArray, cols: Int, rows: Int): IntArray
 }
 
 /** Error del núcleo. [kind]: `hostkey-unknown`, `hostkey-changed`, `auth` o `error`. */

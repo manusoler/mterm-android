@@ -84,7 +84,10 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = reportSize(w, h)
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(defaultBg)
+        // drawRect y no drawColor: dentro de un AndroidView de Compose el lienzo
+        // no está recortado a la vista y drawColor pintaba encima de lo de alrededor.
+        bgPaint.color = defaultBg
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         val s = snapshot ?: return
         val cols = s.cols
         val sb = StringBuilder()
