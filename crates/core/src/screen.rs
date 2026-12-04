@@ -92,6 +92,44 @@ pub struct Snapshot {
     /// `None` si el programa lo ocultó (o la vista está en el historial).
     pub cursor: Option<(u16, u16)>,
     pub title: Option<String>,
+    /// Modos que cambian lo que manda el teclado (ver [`flag`]).
+    pub flags: u32,
+    /// Líneas que la vista está desplazada hacia el historial (0 = abajo).
+    pub scroll_offset: u32,
+    pub scrollback_len: u32,
+}
+
+/// Bits de [`Snapshot::flags`].
+pub mod flag {
+    /// DECCKM: las flechas mandan `ESC O A` en vez de `ESC [ A`.
+    pub const CURSOR_KEYS_APP: u32 = 1 << 0;
+    /// Lo pegado va entre `ESC[200~` y `ESC[201~`.
+    pub const BRACKETED_PASTE: u32 = 1 << 1;
+    pub const ALT_SCREEN: u32 = 1 << 2;
+    /// El programa quiere eventos de ratón (la app los usa para el scroll con el dedo).
+    pub const MOUSE: u32 = 1 << 3;
+    /// Ratón con codificación SGR.
+    pub const MOUSE_SGR: u32 = 1 << 4;
+}
+
+fn flags_of(modes: Modes, alt: bool, mouse: vt::MouseMode) -> u32 {
+    let mut f = 0;
+    if modes.contains(Modes::CURSOR_KEYS_APP) {
+        f |= flag::CURSOR_KEYS_APP;
+    }
+    if modes.contains(Modes::BRACKETED_PASTE) {
+        f |= flag::BRACKETED_PASTE;
+    }
+    if modes.contains(Modes::MOUSE_SGR) {
+        f |= flag::MOUSE_SGR;
+    }
+    if alt {
+        f |= flag::ALT_SCREEN;
+    }
+    if mouse != vt::MouseMode::None {
+        f |= flag::MOUSE;
+    }
+    f
 }
 
 impl Snapshot {
@@ -137,6 +175,9 @@ impl Snapshot {
         let visible = r.modes.is_some_and(|m| m.contains(Modes::CURSOR_VISIBLE)) && r.scroll_offset == 0;
         s.cursor = visible.then_some((r.cursor.row as u16, r.cursor.col as u16));
         s.title = r.title.clone();
+        s.flags = flags_of(r.modes.unwrap_or(Modes::empty()), r.alt_screen, r.mouse);
+        s.scroll_offset = r.scroll_offset;
+        s.scrollback_len = r.scrollback_len;
         s
     }
 
@@ -147,7 +188,13 @@ impl Snapshot {
         let cur = t.cursor();
         s.cursor = t.modes().contains(Modes::CURSOR_VISIBLE).then_some((cur.row as u16, cur.col as u16));
         s.title = Some(t.title().to_string()).filter(|t| !t.is_empty());
+        s.flags = flags_of(t.modes(), t.is_alt_screen(), t.mouse_mode());
         s
+    }
+
+    /// Todo el texto de la pantalla, una línea por fila (copiar, accesibilidad).
+    pub fn text(&self) -> String {
+        (0..self.rows).map(|r| self.row_text(r)).collect::<Vec<_>>().join("\n").trim_end().to_string()
     }
 
     /// Texto de una fila (tests, accesibilidad, copiar).
@@ -176,5 +223,9 @@ mod tests {
         assert_eq!((s.fg[1], s.bg[1]), (argb(theme.bg), argb(theme.fg)));
         assert_eq!((s.attrs[2] & attr::WIDE, s.chars[3]), (attr::WIDE, 0));
         assert_eq!(s.cursor, Some((1, 4)));
+        assert_eq!(s.text(), "AB界\nhola");
+        t.feed(b"\x1b[?1h\x1b[?2004h");
+        let s = Snapshot::from_terminal(&theme, &t);
+        assert_eq!(s.flags, flag::CURSOR_KEYS_APP | flag::BRACKETED_PASTE);
     }
 }
