@@ -77,6 +77,32 @@ pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
+/// Qué hacer con la clave que presenta el servidor: `None` si es de fiar (ya
+/// conocida, o la que el usuario acaba de aceptar, que se guarda).
+fn host_key_verdict(host: &str, port: u16, key: &PublicKey, policy: &HostKeyPolicy) -> Result<Option<HostKeyProblem>, russh::keys::Error> {
+    let fp = fingerprint(key);
+    Ok(match russh::keys::check_known_hosts_path(host, port, key, &policy.known_hosts) {
+        Ok(true) => None,
+        // russh solo avisa del cambio si la clave guardada es del mismo tipo. Si
+        // el servidor ya se conocía con claves de otro tipo, también es un cambio:
+        // si no, quien se ponga en medio ofreciendo otro algoritmo pasaría por un
+        // servidor nuevo que se acepta con un toque.
+        Ok(false) if !russh::keys::known_hosts::known_host_keys_path(host, port, &policy.known_hosts)?.is_empty() => {
+            Some(HostKeyProblem::Changed { fingerprint: fp })
+        }
+        Ok(false) if policy.accept.as_deref() == Some(fp.as_str()) => {
+            if let Some(dir) = policy.known_hosts.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            russh::keys::known_hosts::learn_known_hosts_path(host, port, key, &policy.known_hosts)?;
+            None
+        }
+        Ok(false) => Some(HostKeyProblem::Unknown { fingerprint: fp }),
+        Err(russh::keys::Error::KeyChanged { .. }) => Some(HostKeyProblem::Changed { fingerprint: fp }),
+        Err(e) => return Err(e),
+    })
+}
+
 struct Client {
     host: String,
     port: u16,
@@ -92,20 +118,7 @@ impl client::Handler for Client {
             // Certificados de host: sin CA configurada no hay con qué validarlos.
             return Ok(false);
         };
-        let fp = fingerprint(key);
-        let verdict = match russh::keys::check_known_hosts_path(&self.host, self.port, key, &self.policy.known_hosts) {
-            Ok(true) => None,
-            Ok(false) if self.policy.accept.as_deref() == Some(fp.as_str()) => {
-                if let Some(dir) = self.policy.known_hosts.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                russh::keys::known_hosts::learn_known_hosts_path(&self.host, self.port, key, &self.policy.known_hosts)?;
-                None
-            }
-            Ok(false) => Some(HostKeyProblem::Unknown { fingerprint: fp }),
-            Err(russh::keys::Error::KeyChanged { .. }) => Some(HostKeyProblem::Changed { fingerprint: fp }),
-            Err(e) => return Err(e.into()),
-        };
+        let verdict = host_key_verdict(&self.host, self.port, key, &self.policy)?;
         let ok = verdict.is_none();
         *self.problem.lock().unwrap() = verdict;
         Ok(ok)
@@ -229,3 +242,59 @@ impl Remote {
 }
 
 const MTERM: &str = "mterm proxy";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ECDSA: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPBfcPI9cU3eVVDclSgVJU0CaKFKrRIX4gg3H9vJkL8TVUJdzNoUz39T2Mdk5DMBSG0cE2E6ywxGQyDtZCR47fA=";
+
+    fn policy(dir: &std::path::Path, accept: Option<String>) -> HostKeyPolicy {
+        HostKeyPolicy { known_hosts: dir.join("known_hosts"), accept }
+    }
+
+    fn ed25519() -> PublicKey {
+        // Sin comentario, como llega del servidor (la igualdad lo compara).
+        let mut k = crate::keys::generate("").unwrap().public_key().clone();
+        k.set_comment("");
+        k
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mterm-hostkey-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn desconocido_se_acepta_y_luego_es_de_fiar() {
+        let d = tmp("nuevo");
+        let k = ed25519();
+        let fp = fingerprint(&k);
+        assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, None)).unwrap(), Some(HostKeyProblem::Unknown { fingerprint: fp.clone() }));
+        assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, Some(fp))).unwrap(), None);
+        assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, None)).unwrap(), None);
+    }
+
+    #[test]
+    fn otra_clave_del_mismo_tipo_es_un_cambio() {
+        let d = tmp("mismo");
+        let k = ed25519();
+        host_key_verdict("h", 22, &k, &policy(&d, Some(fingerprint(&k)))).unwrap();
+        let otra = ed25519();
+        assert!(matches!(host_key_verdict("h", 22, &otra, &policy(&d, None)).unwrap(), Some(HostKeyProblem::Changed { .. })));
+    }
+
+    #[test]
+    fn clave_de_otro_tipo_para_un_servidor_conocido_es_un_cambio() {
+        let d = tmp("otro-tipo");
+        std::fs::write(d.join("known_hosts"), format!("[h]:2222 {ECDSA}\n")).unwrap();
+        let k = ed25519();
+        // Ni preguntando ni con la huella «aceptada» se cuela.
+        assert!(matches!(host_key_verdict("h", 2222, &k, &policy(&d, None)).unwrap(), Some(HostKeyProblem::Changed { .. })));
+        assert!(matches!(host_key_verdict("h", 2222, &k, &policy(&d, Some(fingerprint(&k)))).unwrap(), Some(HostKeyProblem::Changed { .. })));
+        // Otro puerto del mismo host es otro servidor.
+        assert!(matches!(host_key_verdict("h", 22, &k, &policy(&d, None)).unwrap(), Some(HostKeyProblem::Unknown { .. })));
+    }
+}
