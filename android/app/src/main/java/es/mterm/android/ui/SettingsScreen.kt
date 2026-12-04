@@ -19,6 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import es.mterm.android.core.Native
 import es.mterm.android.core.Snapshot
@@ -67,7 +69,10 @@ fun SettingsScreen(nav: Nav) {
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Tamaño de letra: ${"%.0f".format(font)} sp", style = MaterialTheme.typography.titleSmall)
             Text("También se cambia pellizcando la terminal.", color = MtermColors.muted)
-            Slider(font, { app.settings.setFontSize(it) }, valueRange = Settings.MIN_FONT..Settings.MAX_FONT)
+            Slider(
+                font, { app.settings.setFontSize(it) }, valueRange = Settings.MIN_FONT..Settings.MAX_FONT,
+                modifier = Modifier.semantics { contentDescription = "Tamaño de letra de la terminal" },
+            )
             TerminalPreview(font, Modifier.fillMaxWidth().height(170.dp))
             Spacer(Modifier.height(24.dp))
             Text("Avisos de agentes", style = MaterialTheme.typography.titleSmall)
@@ -79,7 +84,7 @@ fun SettingsScreen(nav: Nav) {
             if (watched > 0) NotificationsOffWarning()
             Spacer(Modifier.height(8.dp))
             Text("Consultar cada ${interval.toInt()} s (si el mterm del servidor no sabe avisar solo)")
-            Slider(interval, { interval = it }, valueRange = 10f..300f, onValueChangeFinished = {
+            Slider(interval, { interval = it }, valueRange = 10f..300f, modifier = Modifier.semantics { contentDescription = "Cada cuántos segundos consultar los agentes" }, onValueChangeFinished = {
                 app.settings.watchInterval = interval.toInt()
                 AgentWatchService.sync(context)
             })

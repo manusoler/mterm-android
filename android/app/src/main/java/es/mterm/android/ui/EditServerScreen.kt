@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -76,15 +79,20 @@ fun EditServerScreen(nav: Nav, id: String?) {
                 )
             }
             Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // La fila entera es el interruptor: más fácil de tocar y TalkBack lo lee con su texto.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().toggleable(value = notify, role = Role.Switch) {
+                    notify = it
+                    if (it && Build.VERSION.SDK_INT >= 33) askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                },
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text("Avisar de los agentes")
                     Text("Notificación cuando un agente de este servidor te necesite (requiere mterm en el servidor).", color = MtermColors.muted)
                 }
-                Switch(notify, {
-                    notify = it
-                    if (it && Build.VERSION.SDK_INT >= 33) askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                })
+                Spacer(Modifier.width(16.dp))
+                Switch(notify, onCheckedChange = null)
             }
             if (notify && permissionAsked) NotificationsOffWarning()
             Spacer(Modifier.height(24.dp))
