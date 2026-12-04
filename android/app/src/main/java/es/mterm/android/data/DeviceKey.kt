@@ -4,8 +4,10 @@ import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import es.mterm.android.core.MtermException
 import es.mterm.android.core.Native
 import java.io.File
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -26,7 +28,7 @@ class DeviceKey(private val context: Context) {
     @Synchronized
     fun privatePem(): String {
         cached?.let { return it }
-        val pem = if (file.exists()) decrypt(file.readBytes()) else generate()
+        val pem = if (file.exists()) readStored() else generate()
         cached = pem
         return pem
     }
@@ -47,6 +49,17 @@ class DeviceKey(private val context: Context) {
         val plain = Native.normalizeKey(pem, passphrase)
         file.writeBytes(encrypt(plain))
         cached = plain
+    }
+
+    /**
+     * La privada guardada. Si no se puede descifrar (la clave del Keystore no es
+     * la que la cifró: datos copiados de otro móvil, Keystore borrado…), error
+     * legible en vez de una excepción de cifrado que nadie espera.
+     */
+    private fun readStored(): String = try {
+        decrypt(file.readBytes())
+    } catch (e: GeneralSecurityException) {
+        throw MtermException("error\nNo se puede leer la clave del móvil (¿datos traídos de otro móvil?). Genera una nueva en «Clave del móvil».")
     }
 
     private fun generate(): String {

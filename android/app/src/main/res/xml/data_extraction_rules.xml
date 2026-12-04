@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Nada va a la copia en la nube (como allowBackup="false"). En una transferencia
+  entre móviles (Android 12+ la hace aunque allowBackup sea false) pasan los
+  servidores, los ajustes y el known_hosts, pero no la clave privada: va cifrada
+  con una clave del Keystore que no sale del móvil, así que en el nuevo no se
+  podría leer. Allí se genera una clave nueva.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="device_key.enc" />
+    </device-transfer>
+</data-extraction-rules>
