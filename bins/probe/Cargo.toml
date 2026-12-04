@@ -1,0 +1,10 @@
+[package]
+name = "mterm-probe"
+version = "0.1.0"
+edition.workspace = true
+description = "Prueba el núcleo de la app desde el PC, contra servidores de verdad"
+
+[dependencies]
+anyhow = "1.0.105"
+mterm-mobile-core = { path = "../../crates/core" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }
