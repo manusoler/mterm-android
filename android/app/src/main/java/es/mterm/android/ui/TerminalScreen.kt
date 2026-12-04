@@ -266,8 +266,9 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             onDismissRequest = { showText = null },
             title = { Text("Selecciona y copia") },
             text = {
-                SelectionContainer(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                // Sin reajustar las líneas: lo que se ve es lo que se copia.
+                SelectionContainer(Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
+                    Text(text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MtermColors.fg, softWrap = false)
                 }
             },
             confirmButton = { TextButton(onClick = { showText = null }) { Text("Cerrar") } },

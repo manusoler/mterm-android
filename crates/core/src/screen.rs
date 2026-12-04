@@ -97,6 +97,9 @@ pub struct Snapshot {
     /// Líneas que la vista está desplazada hacia el historial (0 = abajo).
     pub scroll_offset: u32,
     pub scrollback_len: u32,
+    /// Por fila: continúa en la siguiente por autowrap (no hubo salto de línea
+    /// real). Para copiar texto sin partir las líneas largas.
+    pub wrapped: Vec<bool>,
 }
 
 /// Bits de [`Snapshot::flags`].
@@ -172,6 +175,7 @@ impl Snapshot {
     /// De la réplica de un pane de una sesión de mterm.
     pub fn from_replica(theme: &Theme, r: &Replica) -> Snapshot {
         let mut s = Self::build(theme, r.cols, r.rows, |i| r.lines.get(i).map(|l| l.cells.as_slice()), |c| r.style(c));
+        s.wrapped = (0..r.rows as usize).map(|i| r.lines.get(i).is_some_and(|l| l.wrapped)).collect();
         let visible = r.modes.is_some_and(|m| m.contains(Modes::CURSOR_VISIBLE)) && r.scroll_offset == 0;
         s.cursor = visible.then_some((r.cursor.row as u16, r.cursor.col as u16));
         s.title = r.title.clone();
@@ -185,6 +189,7 @@ impl Snapshot {
     pub fn from_terminal(theme: &Theme, t: &Terminal) -> Snapshot {
         let g = t.grid();
         let mut s = Self::build(theme, g.cols as u16, g.lines as u16, |i| g.rows.get(i).map(|r| r.cells.as_slice()), |c| *t.styles().get(c.style));
+        s.wrapped = (0..g.lines).map(|i| g.rows.get(i).is_some_and(|r| r.wrapped)).collect();
         let cur = t.cursor();
         s.cursor = t.modes().contains(Modes::CURSOR_VISIBLE).then_some((cur.row as u16, cur.col as u16));
         s.title = Some(t.title().to_string()).filter(|t| !t.is_empty());
@@ -192,9 +197,21 @@ impl Snapshot {
         s
     }
 
-    /// Todo el texto de la pantalla, una línea por fila (copiar, accesibilidad).
+    /// Todo el texto de la pantalla (copiar, accesibilidad): una línea por línea
+    /// real, sin partir las que la terminal envolvió por ser más largas que el ancho.
     pub fn text(&self) -> String {
-        (0..self.rows).map(|r| self.row_text(r)).collect::<Vec<_>>().join("\n").trim_end().to_string()
+        let mut out = String::new();
+        for r in 0..self.rows {
+            if self.wrapped.get(r as usize).copied().unwrap_or(false) {
+                // Continúa en la siguiente: entera, con sus espacios del final.
+                let start = r as usize * self.cols as usize;
+                out.extend(self.chars[start..start + self.cols as usize].iter().filter(|&&c| c != 0).filter_map(|&c| char::from_u32(c)));
+            } else {
+                out.push_str(&self.row_text(r));
+                out.push('\n');
+            }
+        }
+        out.trim_end().to_string()
     }
 
     /// Texto de una fila (tests, accesibilidad, copiar).
@@ -227,5 +244,15 @@ mod tests {
         t.feed(b"\x1b[?1h\x1b[?2004h");
         let s = Snapshot::from_terminal(&theme, &t);
         assert_eq!(s.flags, flag::CURSOR_KEYS_APP | flag::BRACKETED_PASTE);
+    }
+
+    #[test]
+    fn copiar_no_parte_las_lineas_largas() {
+        let mut t = Terminal::new(6, 4);
+        // Una línea de 9 caracteres en 6 columnas, un salto de verdad y otra corta.
+        t.feed(b"abc ef ghi\r\nxy");
+        let s = Snapshot::from_terminal(&Theme::default(), &t);
+        assert_eq!((s.row_text(0), s.row_text(1)), ("abc ef".to_string(), " ghi".to_string()));
+        assert_eq!(s.text(), "abc ef ghi\nxy");
     }
 }
