@@ -236,9 +236,9 @@ private fun ReadyContent(
                         Text(a.icon, color = agentColor(a.state), style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("${a.profile} · ${a.projectName}", style = MaterialTheme.typography.titleSmall)
+                            Text("${a.profile} · ${a.projectName}", style = MaterialTheme.typography.titleMedium)
                             Text(a.detail ?: a.label, color = agentColor(a.state))
-                            Text("sesión ${a.session}${a.branch?.let { " · $it" } ?: ""}", color = MtermColors.muted)
+                            SupportingText("sesión ${a.session}${a.branch?.let { " · $it" } ?: ""}")
                         }
                     }
                 }
@@ -246,15 +246,14 @@ private fun ReadyContent(
         }
         if (s.version != null) {
             item { Section("Sesiones") }
-            if (s.sessions.isEmpty()) item { Text("Ninguna todavía: crea una con «Nueva sesión».", color = MtermColors.muted) }
+            if (s.sessions.isEmpty()) item { SupportingText("Ninguna todavía: crea una con «Nueva sesión».") }
             items(s.sessions, key = { "s${it.name}" }) { ses ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onSession(ses.name) }, colors = mtermCardColors()) {
                     Column(Modifier.padding(14.dp)) {
                         Text(ses.name, style = MaterialTheme.typography.titleMedium)
-                        Text(
+                        SupportingText(
                             "${plural(ses.tabs, "pestaña", "pestañas")} · ${plural(ses.panes, "pane", "panes")} · " +
                                 plural(ses.clients, "cliente conectado", "clientes conectados"),
-                            color = MtermColors.muted,
                         )
                     }
                 }
@@ -265,7 +264,7 @@ private fun ReadyContent(
 
 @Composable
 private fun Section(title: String) {
-    Text(title, style = MaterialTheme.typography.titleSmall, color = MtermColors.accent, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+    SectionTitle(title, Modifier.padding(top = 16.dp, bottom = 4.dp))
 }
 
 /** «1 pestaña», «2 pestañas». */

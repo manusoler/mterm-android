@@ -67,23 +67,22 @@ fun SettingsScreen(nav: Nav) {
 
     Scaffold(topBar = { BackBar("Ajustes", nav) }) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Text("Tamaño de letra: ${"%.0f".format(font)} sp", style = MaterialTheme.typography.titleSmall)
-            Text("También se cambia pellizcando la terminal.", color = MtermColors.muted)
+            SectionTitle("Tamaño de letra: ${"%.0f".format(font)} sp")
+            SupportingText("También se cambia pellizcando la terminal.")
             Slider(
                 font, { app.settings.setFontSize(it) }, valueRange = Settings.MIN_FONT..Settings.MAX_FONT,
                 modifier = Modifier.semantics { contentDescription = "Tamaño de letra de la terminal" },
             )
             TerminalPreview(font, Modifier.fillMaxWidth().height(170.dp))
             Spacer(Modifier.height(24.dp))
-            Text("Avisos de agentes", style = MaterialTheme.typography.titleSmall)
-            Text(
+            SectionTitle("Avisos de agentes")
+            SupportingText(
                 if (watched == 0) "Desactivados: actívalos en la ficha de cada servidor."
                 else "Vigilando $watched ${if (watched == 1) "servidor" else "servidores"}.",
-                color = MtermColors.muted,
             )
             if (watched > 0) NotificationsOffWarning()
             Spacer(Modifier.height(8.dp))
-            Text("Consultar cada ${interval.toInt()} s (si el mterm del servidor no sabe avisar solo)")
+            Text("Consultar cada ${interval.toInt()} s (si el mterm del servidor no sabe avisar solo)", style = MaterialTheme.typography.bodyMedium)
             Slider(interval, { interval = it }, valueRange = 10f..300f, modifier = Modifier.semantics { contentDescription = "Cada cuántos segundos consultar los agentes" }, onValueChangeFinished = {
                 app.settings.watchInterval = interval.toInt()
                 AgentWatchService.sync(context)

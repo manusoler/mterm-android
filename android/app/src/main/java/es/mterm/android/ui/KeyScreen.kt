@@ -81,7 +81,7 @@ fun KeyScreen(nav: Nav) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Con restricciones")
-                    Text("Sin túneles ni reenvío de agente: si te roban el móvil, la clave no sirve de puente.", color = MtermColors.muted)
+                    SupportingText("Sin túneles ni reenvío de agente: si te roban el móvil, la clave no sirve de puente.")
                 }
                 Spacer(Modifier.width(16.dp))
                 Switch(restricted, onCheckedChange = null)
@@ -105,7 +105,7 @@ fun KeyScreen(nav: Nav) {
             Spacer(Modifier.height(24.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
-            Text("Otras opciones", style = MaterialTheme.typography.titleSmall, color = MtermColors.accent)
+            SectionTitle("Otras opciones")
             TextButton(onClick = { dialog = "import" }) { Text("Importar una clave privada…") }
             TextButton(onClick = { dialog = "regen" }) { Text("Generar una clave nueva…", color = MtermColors.red) }
         }
@@ -174,7 +174,7 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
         title = { Text("Importar clave privada") },
         text = {
             Column {
-                Text("Pega una clave en formato OpenSSH. Mejor una propia del móvil que la del PC: así puedes quitarle el acceso solo a él.", color = MtermColors.muted)
+                SupportingText("Pega una clave en formato OpenSSH. Mejor una propia del móvil que la del PC: así puedes quitarle el acceso solo a él.")
                 OutlinedTextField(pem, { pem = it }, label = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") }, minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(pass, { pass = it }, label = { Text("Frase (si tiene)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
@@ -193,7 +193,7 @@ private fun ViaServerDialog(servers: List<Server>, onDone: (Server, Server) -> U
         title = { Text("Instalar a través de otro servidor") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Desde un servidor en el que el móvil ya entra (A) se ejecuta ssh hacia el otro (B) para añadir la clave. A tiene que poder entrar en B con su propia clave.", color = MtermColors.muted)
+                SupportingText("Desde un servidor en el que el móvil ya entra (A) se ejecuta ssh hacia el otro (B) para añadir la clave. A tiene que poder entrar en B con su propia clave.")
                 Spacer(Modifier.height(8.dp))
                 Text("A (ya entra el móvil):", style = MaterialTheme.typography.titleSmall)
                 servers.forEach { s -> DropdownMenuItem(text = { Text(s.label) }, onClick = { via = s }, leadingIcon = { RadioButton(via == s, { via = s }) }) }

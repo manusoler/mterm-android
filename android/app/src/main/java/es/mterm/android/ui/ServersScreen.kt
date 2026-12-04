@@ -71,7 +71,7 @@ fun ServersScreen(nav: Nav) {
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(s.label, style = MaterialTheme.typography.titleMedium)
-                                Text(s.address, fontFamily = FontFamily.Monospace, color = MtermColors.muted)
+                                Text(s.address, fontFamily = FontFamily.Monospace, color = MtermColors.muted, style = MaterialTheme.typography.bodyMedium)
                             }
                             if (s.notify) {
                                 Icon(Icons.Default.Notifications, "Avisos activados", tint = MtermColors.muted)

@@ -89,7 +89,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Avisar de los agentes")
-                    Text("Notificación cuando un agente de este servidor te necesite (requiere mterm en el servidor).", color = MtermColors.muted)
+                    SupportingText("Notificación cuando un agente de este servidor te necesite (requiere mterm en el servidor).")
                 }
                 Spacer(Modifier.width(16.dp))
                 Switch(notify, onCheckedChange = null)

@@ -5,6 +5,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.Color
 
 /** Colores del tema oscuro de mterm-gui, para que la app se sienta de la familia. */
@@ -73,3 +77,15 @@ fun agentIcon(state: String?): String = when (state) {
  */
 @Composable
 fun mtermCardColors(): CardColors = CardDefaults.cardColors(containerColor = MtermColors.surface, contentColor = MtermColors.fg)
+
+/** Encabezado de una sección de una pantalla: más grande que el texto que lo sigue. */
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.titleMedium, color = MtermColors.accent, modifier = modifier.semantics { heading() })
+}
+
+/** Explicación bajo un título o un control: más pequeña y apagada. */
+@Composable
+fun SupportingText(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MtermColors.muted, modifier = modifier)
+}
