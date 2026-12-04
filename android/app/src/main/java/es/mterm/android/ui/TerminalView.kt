@@ -12,6 +12,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.widget.EditText
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -57,6 +59,7 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         setFontSize(fontSp)
     }
 
@@ -197,6 +200,32 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
             val ly = y + cellH / 2
             canvas.drawLine(from * cellW, ly, to * cellW, ly, textPaint)
         }
+    }
+
+    // ───────────────────────────── Accesibilidad ─────────────────────────────
+
+    /** Las filas que se ven, como texto (para TalkBack y compañía). */
+    private fun visibleText(s: Snapshot): String {
+        val top = firstVisibleRow(s)
+        val last = minOf(s.rows, top + max(1, (height / cellH).toInt()))
+        val sb = StringBuilder()
+        for (r in top until last) {
+            val line = StringBuilder()
+            for (c in 0 until s.cols) {
+                val ch = s.char(r * s.cols + c)
+                if (ch != 0) line.appendCodePoint(ch)
+            }
+            sb.append(line.trimEnd()).append('\n')
+        }
+        return sb.trimEnd().toString()
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        // Un campo de texto: recibe el teclado y su contenido es la pantalla.
+        info.className = EditText::class.java.name
+        info.hintText = "Terminal"
+        info.text = snapshot?.let(::visibleText).orEmpty()
     }
 
     // ───────────────────────────── Gestos ─────────────────────────────
