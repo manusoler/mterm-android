@@ -236,7 +236,8 @@ private fun ReadyContent(
                     Column(Modifier.padding(14.dp)) {
                         Text(ses.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "${ses.tabs} pestañas · ${ses.panes} panes · ${ses.clients} ${if (ses.clients == 1) "cliente" else "clientes"} conectados",
+                            "${plural(ses.tabs, "pestaña", "pestañas")} · ${plural(ses.panes, "pane", "panes")} · " +
+                                plural(ses.clients, "cliente conectado", "clientes conectados"),
                             color = MtermColors.muted,
                         )
                     }
@@ -250,3 +251,6 @@ private fun ReadyContent(
 private fun Section(title: String) {
     Text(title, style = MaterialTheme.typography.titleSmall, color = MtermColors.accent, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
 }
+
+/** «1 pestaña», «2 pestañas». */
+fun plural(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
