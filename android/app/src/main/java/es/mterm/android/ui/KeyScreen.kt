@@ -88,17 +88,19 @@ fun KeyScreen(nav: Nav) {
             }
             Spacer(Modifier.height(16.dp))
             val l = line ?: ""
-            Button(onClick = { copyToClipboard(context, "clave", l) }, modifier = Modifier.fillMaxWidth()) { Text("Copiar la línea") }
-            OutlinedButton(onClick = { copyToClipboard(context, "comando", Native.installCommand(l), "Comando copiado: pégalo en una shell del servidor") }, modifier = Modifier.fillMaxWidth()) {
+            // Mientras se calcula o si no se pudo leer la clave, no hay nada que copiar ni instalar.
+            val ok = line != null && !l.startsWith("error:")
+            Button(onClick = { copyToClipboard(context, "clave", l) }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Copiar la línea") }
+            OutlinedButton(enabled = ok, onClick = { copyToClipboard(context, "comando", Native.installCommand(l), "Comando copiado: pégalo en una shell del servidor") }, modifier = Modifier.fillMaxWidth()) {
                 Text("Copiar el comando que la instala")
             }
-            OutlinedButton(onClick = {
+            OutlinedButton(enabled = ok, onClick = {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_SUBJECT, "Clave SSH de mterm-android")
                     .putExtra(Intent.EXTRA_TEXT, "$l\n\nPara instalarla en el servidor:\n${Native.installCommand(l)}\n")
                 context.startActivity(Intent.createChooser(send, "Enviar la clave"))
             }, modifier = Modifier.fillMaxWidth()) { Text("Compartir (correo, KDE Connect…)") }
-            OutlinedButton(onClick = { dialog = "via" }, modifier = Modifier.fillMaxWidth()) { Text("Instalarla a través de otro servidor…") }
+            OutlinedButton(onClick = { dialog = "via" }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Instalarla a través de otro servidor…") }
 
             Spacer(Modifier.height(24.dp))
             HorizontalDivider()
@@ -142,7 +144,8 @@ fun KeyScreen(nav: Nav) {
             scope.launch {
                 val msg = try {
                     val remote = app.connections.get(via)
-                    val cmd = Native.installCommand(line ?: "")
+                    val l = line?.takeUnless { it.startsWith("error:") } ?: throw MtermException("error\nNo se pudo leer la clave del móvil.")
+                    val cmd = Native.installCommand(l)
                     // Destino entre comillas y tras «--»: un espacio o un «-» al principio
                     // no puede convertirse en otro comando ni en una opción de ssh.
                     val sshTarget = "-p ${target.port} -- ${shellQuote("${target.user}@${target.host}")}"

@@ -61,8 +61,16 @@ pub fn public_line(pem: &str, passphrase: Option<&str>, restricted: bool) -> Res
 }
 
 /// Comando para pegar en una shell del servidor que añade la línea (si no estaba).
+/// La línea va entre comillas de shell: el comentario de una clave importada puede
+/// llevar un apóstrofo («manu's portátil») o algo peor.
 pub fn install_command(line: &str) -> String {
-    format!("mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF '{line}' ~/.ssh/authorized_keys 2>/dev/null || echo '{line}' >> ~/.ssh/authorized_keys")
+    let q = shell_quote(line);
+    format!("mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF {q} ~/.ssh/authorized_keys 2>/dev/null || echo {q} >> ~/.ssh/authorized_keys")
+}
+
+/// `'texto'` para una shell POSIX, con cada `'` de dentro como `'\''`.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 // ───────────────────────────── Servidores ─────────────────────────────
@@ -430,6 +438,25 @@ mod tests {
         let line = public_line(&pem, None, true).unwrap();
         assert!(line.starts_with(&format!("{KEY_OPTIONS} ssh-ed25519 ")), "{line}");
         assert!(install_command(&line).contains(&format!("echo '{line}' >> ~/.ssh/authorized_keys")));
+    }
+
+    #[test]
+    fn comando_de_instalacion_con_apostrofo() {
+        let line = "ssh-ed25519 AAAA x' ; touch INYECTADO ; echo '";
+        let cmd = install_command(line);
+        // Ejecutado de verdad: añade la línea tal cual y no ejecuta nada más.
+        let home = std::env::temp_dir().join(format!("mterm-install-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let st = std::process::Command::new("sh").arg("-c").arg(&cmd).env("HOME", &home).current_dir(&home).status().unwrap();
+        assert!(st.success(), "{cmd}");
+        assert!(!home.join("INYECTADO").exists(), "{cmd}");
+        let keys = std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
+        assert_eq!(keys, format!("{line}\n"));
+        // Y la segunda vez no la repite.
+        std::process::Command::new("sh").arg("-c").arg(&cmd).env("HOME", &home).status().unwrap();
+        assert_eq!(std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap(), format!("{line}\n"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
