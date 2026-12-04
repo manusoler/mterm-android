@@ -96,6 +96,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     var showMenu by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf<String?>(null) }
     var prompt by remember { mutableStateOf<PaletteEntry?>(null) }
+    var confirmEntry by remember { mutableStateOf<PaletteEntry?>(null) }
 
     val view = remember {
         TerminalView(context, object : TerminalView.Callbacks {
@@ -263,10 +264,22 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     e.command == "font+" -> app.settings.setFontSize(fontSize + 1)
                     e.command == "font-" -> app.settings.setFontSize(fontSize - 1)
                     e.argLabel != null -> prompt = e
+                    e.confirm != null -> confirmEntry = e
                     else -> session.command(e.command)
                 }
             },
             onDismiss = { showPalette = false },
+        )
+    }
+    confirmEntry?.let { e ->
+        AlertDialog(
+            onDismissRequest = { confirmEntry = null },
+            title = { Text("¿${e.label}?") },
+            text = { Text(e.confirm ?: "") },
+            confirmButton = {
+                TextButton(onClick = { confirmEntry = null; session.command(e.command) }) { Text(e.label, color = MtermColors.red) }
+            },
+            dismissButton = { TextButton(onClick = { confirmEntry = null }) { Text("Cancelar") } },
         )
     }
     prompt?.let { e ->
@@ -378,7 +391,15 @@ private fun ExtraKeys(
 // ───────────────────────────── Paleta ─────────────────────────────
 
 /** Una entrada de la paleta. Con `argLabel`, pide un argumento antes de ejecutar. */
-private data class PaletteEntry(val label: String, val command: String, val argLabel: String? = null, val help: String? = null, val mtermOnly: Boolean = true)
+/** Con [confirm], la orden destruye algo (procesos incluidos) y se pregunta antes. */
+private data class PaletteEntry(
+    val label: String,
+    val command: String,
+    val argLabel: String? = null,
+    val help: String? = null,
+    val mtermOnly: Boolean = true,
+    val confirm: String? = null,
+)
 
 private val PALETTE = listOf(
     PaletteEntry("Pegar", "paste", mtermOnly = false),
@@ -391,12 +412,12 @@ private val PALETTE = listOf(
     PaletteEntry("Pestaña siguiente", "tab.next"),
     PaletteEntry("Pestaña anterior", "tab.prev"),
     PaletteEntry("Renombrar pestaña…", "tab.rename", "Nombre"),
-    PaletteEntry("Cerrar pestaña", "tab.close"),
+    PaletteEntry("Cerrar pestaña", "tab.close", confirm = "Se cierran la pestaña y todo lo que corre en ella."),
     PaletteEntry("Dividir a la derecha", "pane.split_right"),
     PaletteEntry("Dividir hacia abajo", "pane.split_down"),
     PaletteEntry("Zoom del pane", "pane.zoom"),
     PaletteEntry("Mover el pane a una pestaña nueva", "pane.break"),
-    PaletteEntry("Cerrar pane", "pane.close"),
+    PaletteEntry("Cerrar pane", "pane.close", confirm = "Se cierra el pane y lo que corre en él."),
     PaletteEntry("Buscar en el historial…", "view.search", "Texto"),
     PaletteEntry("Buscar siguiente", "view.search_next"),
     PaletteEntry("Ir abajo del historial", "view.bottom"),
@@ -411,7 +432,7 @@ private fun Palette(shell: Boolean, onPick: (PaletteEntry) -> Unit, onDismiss: (
             LazyColumn {
                 items(PALETTE.filter { !shell || !it.mtermOnly }) { e ->
                     TextButton(onClick = { onPick(e) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(e.label, modifier = Modifier.fillMaxWidth())
+                        Text(e.label, modifier = Modifier.fillMaxWidth(), color = if (e.confirm != null) MtermColors.red else Color.Unspecified)
                     }
                 }
             }
