@@ -1,0 +1,14 @@
+[package]
+name = "mterm-mobile-core"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+# Mismo protocolo y misma emulación VT que mterm (repositorio hermano).
+protocol = { path = "../../../mterm/crates/protocol", features = ["tokio"] }
+vt = { path = "../../../mterm/crates/vt" }
+# `ring` y no `aws-lc-rs` (el de serie): compila para Android sin cmake ni clang del NDK.
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
+rand = { version = "0.10", features = ["thread_rng"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net"] }

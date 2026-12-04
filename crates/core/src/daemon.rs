@@ -1,0 +1,282 @@
+//! Cliente del protocolo de mterm sobre cualquier flujo de bytes: en la app,
+//! un canal SSH con `mterm proxy`; en los tests, un `tokio::io::duplex`.
+//!
+//! Es lo mismo que hace `mterm-gui --ssh`: el daemon del servidor tiene el
+//! grid autoritativo y nos manda diffs; aquí se aplican a una réplica por pane
+//! y la interfaz pinta la réplica. Las sesiones sobreviven a que el móvil se
+//! duerma o cambie de red: al volver basta con conectarse otra vez.
+
+use crate::Update;
+use anyhow::{Result, bail};
+use protocol::replica::Replica;
+use protocol::{AgentInfo, ClientMsg, Command, Layout, PaneId, ServerMsg, SessionInfo, PROTOCOL_VERSION};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncRead, AsyncWrite, BufReader};
+use tokio::sync::mpsc;
+
+/// Lo que se sabe de la sesión: compartido entre el hilo de red, que lo
+/// actualiza, y la interfaz, que lo lee para pintar.
+#[derive(Debug, Default)]
+pub struct View {
+    pub layout: Layout,
+    pub panes: HashMap<PaneId, Replica>,
+    pub agents: Vec<AgentInfo>,
+}
+
+/// Una sesión de mterm a la que estamos conectados.
+pub struct Attached {
+    /// Máquina del daemon, según él mismo.
+    pub host: String,
+    pub session: String,
+    pub view: Arc<Mutex<View>>,
+    tx: mpsc::UnboundedSender<ClientMsg>,
+}
+
+impl Attached {
+    /// Enviar sin esperar (se puede llamar desde el hilo de la interfaz).
+    /// Si la conexión ya murió no pasa nada: llegará `Update::Disconnected`.
+    pub fn send(&self, msg: ClientMsg) {
+        let _ = self.tx.send(msg);
+    }
+
+    /// Teclas para el pane enfocado.
+    pub fn input(&self, data: Vec<u8>) {
+        self.send(ClientMsg::Input { pane: protocol::FOCUSED_PANE, data });
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        self.send(ClientMsg::Resize { cols, rows });
+    }
+
+    pub fn command(&self, cmd: Command) {
+        self.send(ClientMsg::Command(cmd));
+    }
+
+    /// Volver a primer plano: este cliente pasa a mandar en el tamaño (ADR 0009 de mterm).
+    pub fn activate(&self) {
+        self.send(ClientMsg::Activate);
+    }
+
+    /// La app pasó a segundo plano: que el daemon no piense que lo estamos mirando.
+    pub fn deactivate(&self) {
+        self.send(ClientMsg::Deactivate);
+    }
+
+    pub fn detach(&self) {
+        self.send(ClientMsg::Detach);
+    }
+}
+
+async fn handshake<R, W>(reader: &mut R, writer: &mut W, hello: &ClientMsg) -> Result<ServerMsg>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt;
+    let sent = async {
+        protocol::io::write(writer, hello).await?;
+        writer.flush().await
+    };
+    // Si no se puede ni enviar, el canal ya está cerrado: mismo caso que no contestar.
+    let answer = match sent.await {
+        Ok(()) => protocol::io::read::<ServerMsg, _>(reader).await,
+        Err(e) => Err(e),
+    };
+    match answer {
+        Ok(Some(ServerMsg::Rejected { reason })) => bail!("el daemon rechazó la conexión: {reason}"),
+        Ok(Some(msg)) => Ok(msg),
+        // Sin respuesta: o no hay mterm en el servidor (el shell dice "command not
+        // found" por stderr y cierra), o es un daemon de otra versión.
+        Ok(None) | Err(_) => bail!(
+            "no contestó ningún daemon de mterm: ¿está instalado en el servidor y es una versión que habla el protocolo {PROTOCOL_VERSION}?"
+        ),
+    }
+}
+
+/// Consulta de "primer mensaje": una petición, una respuesta, y se cierra.
+async fn query<S>(stream: S, msg: ClientMsg) -> Result<ServerMsg>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (r, mut w) = tokio::io::split(stream);
+    let mut r = BufReader::new(r);
+    handshake(&mut r, &mut w, &msg).await
+}
+
+pub async fn list_sessions<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Vec<SessionInfo>> {
+    match query(stream, ClientMsg::ListSessions).await? {
+        ServerMsg::Sessions(s) => Ok(s),
+        other => bail!("respuesta inesperada del daemon: {other:?}"),
+    }
+}
+
+pub async fn list_agents<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Vec<AgentInfo>> {
+    match query(stream, ClientMsg::ListAgents).await? {
+        ServerMsg::Agents(a) => Ok(a),
+        other => bail!("respuesta inesperada del daemon: {other:?}"),
+    }
+}
+
+/// Se conecta a la sesión `session` (el daemon la crea si no existe) con el
+/// tamaño de la pantalla del móvil, en celdas. Lanza las tareas de lectura y
+/// escritura; lo que vaya pasando llega por `updates`.
+pub async fn attach<S>(stream: S, session: &str, cols: u16, rows: u16, updates: mpsc::UnboundedSender<Update>) -> Result<Attached>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (r, mut w) = tokio::io::split(stream);
+    let mut r = BufReader::with_capacity(64 * 1024, r);
+    let hello = ClientMsg::Hello { version: PROTOCOL_VERSION, client: "android".into(), session: session.into(), cols, rows, env: Vec::new() };
+    let (host, session) = match handshake(&mut r, &mut w, &hello).await? {
+        ServerMsg::Welcome { host, session, .. } => (host, session),
+        other => bail!("respuesta inesperada del daemon: {other:?}"),
+    };
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        while let Some(msg) = rx.recv().await {
+            let last = matches!(msg, ClientMsg::Detach);
+            if protocol::io::write(&mut w, &msg).await.is_err() || w.flush().await.is_err() || last {
+                break;
+            }
+        }
+        let _ = w.shutdown().await;
+    });
+
+    let view = Arc::new(Mutex::new(View::default()));
+    let shared = view.clone();
+    tokio::spawn(async move {
+        let end = loop {
+            match protocol::io::read::<ServerMsg, _>(&mut r).await {
+                Ok(Some(msg)) => {
+                    if let Some(u) = apply(&shared, msg) {
+                        let ended = u == Update::SessionEnded;
+                        if updates.send(u).is_err() {
+                            return; // nadie escucha: la interfaz cerró esta conexión
+                        }
+                        if ended {
+                            break None;
+                        }
+                    }
+                }
+                Ok(None) => break None,
+                Err(e) => break Some(e.to_string()),
+            }
+        };
+        let _ = updates.send(Update::Disconnected(end));
+    });
+
+    Ok(Attached { host, session, view, tx })
+}
+
+/// Aplica un mensaje del daemon a la vista y dice qué cambió.
+fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
+    let mut v = view.lock().unwrap();
+    match msg {
+        ServerMsg::Frame(f) => {
+            let pane = f.pane;
+            let rows = v.panes.entry(pane).or_default().apply_owned(*f);
+            Some(Update::Screen { pane, rows })
+        }
+        ServerMsg::Layout(l) => {
+            // Las réplicas de panes que ya no están no se volverán a usar.
+            v.panes.retain(|id, _| l.panes.iter().any(|p| p.pane == *id));
+            v.layout = l.clone();
+            Some(Update::Layout(l))
+        }
+        ServerMsg::Agents(a) => {
+            v.agents = a.clone();
+            Some(Update::Agents(a))
+        }
+        ServerMsg::Event { pane, event } => Some(Update::Event { pane, event }),
+        ServerMsg::Notice(n) => Some(Update::Notice(n)),
+        ServerMsg::PaneExited { pane, exit_code } => Some(Update::PaneExited { pane, exit_code }),
+        ServerMsg::SessionEnded => Some(Update::SessionEnded),
+        // FocusRequest: notificación pulsada en *otro* cliente; Pong, Activity…: no son para nosotros.
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::{Frame, Line};
+    use vt::{Cell, Cursor, Modes, MouseMode, Style};
+
+    fn frame(pane: PaneId, text: &str) -> ServerMsg {
+        let cells = text.chars().map(|ch| Cell { ch, ..Cell::default() }).collect();
+        ServerMsg::Frame(Box::new(Frame {
+            pane,
+            full: true,
+            cols: text.chars().count() as u16,
+            rows: 1,
+            styles_base: 0,
+            new_styles: vec![Style::default()],
+            lines: vec![(0, Line { cells, wrapped: false })],
+            cursor: Cursor::default(),
+            modes: Modes::CURSOR_VISIBLE,
+            mouse: MouseMode::None,
+            alt_screen: false,
+            title: None,
+            scroll_offset: 0,
+            scrollback_len: 0,
+            search_match: None,
+            kitty_keyboard: 0,
+        }))
+    }
+
+    /// Un daemon de mentira al otro lado de un duplex: comprueba el `Hello`,
+    /// manda pantalla, recibe teclas y termina la sesión.
+    #[tokio::test]
+    async fn attach_contra_un_daemon_falso() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let fake = tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(server);
+            let mut r = BufReader::new(r);
+            let hello: ClientMsg = protocol::io::read(&mut r).await.unwrap().unwrap();
+            assert!(matches!(hello, ClientMsg::Hello { version: PROTOCOL_VERSION, cols: 40, rows: 10, ref session, .. } if session == "trabajo"));
+            let welcome = ServerMsg::Welcome { version: PROTOCOL_VERSION, session: "trabajo".into(), pane: 1, host: "servidor".into() };
+            protocol::io::write(&mut w, &welcome).await.unwrap();
+            protocol::io::write(&mut w, &frame(1, "$ hola")).await.unwrap();
+            let input: ClientMsg = protocol::io::read(&mut r).await.unwrap().unwrap();
+            assert_eq!(input, ClientMsg::Input { pane: protocol::FOCUSED_PANE, data: b"ls\r".to_vec() });
+            protocol::io::write(&mut w, &ServerMsg::SessionEnded).await.unwrap();
+        });
+
+        let (utx, mut urx) = mpsc::unbounded_channel();
+        let a = attach(client, "trabajo", 40, 10, utx).await.unwrap();
+        assert_eq!((a.host.as_str(), a.session.as_str()), ("servidor", "trabajo"));
+        assert_eq!(urx.recv().await, Some(Update::Screen { pane: 1, rows: vec![0] }));
+        assert_eq!(a.view.lock().unwrap().panes[&1].text(), "$ hola");
+        a.input(b"ls\r".to_vec());
+        assert_eq!(urx.recv().await, Some(Update::SessionEnded));
+        assert_eq!(urx.recv().await, Some(Update::Disconnected(None)));
+        fake.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sin_daemon_al_otro_lado() {
+        // Lo que pasa cuando el servidor no tiene mterm: el canal se cierra sin contestar.
+        let (client, server) = tokio::io::duplex(1024);
+        drop(server);
+        let err = list_sessions(client).await.unwrap_err().to_string();
+        assert!(err.contains("no contestó ningún daemon"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn listar_sesiones() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(server);
+            let mut r = BufReader::new(r);
+            let msg: ClientMsg = protocol::io::read(&mut r).await.unwrap().unwrap();
+            assert_eq!(msg, ClientMsg::ListSessions);
+            let s = SessionInfo { name: "default".into(), clients: 1, tabs: 2, panes: 3 };
+            protocol::io::write(&mut w, &ServerMsg::Sessions(vec![s])).await.unwrap();
+        });
+        let s = list_sessions(client).await.unwrap();
+        assert_eq!((s.len(), s[0].name.as_str(), s[0].panes), (1, "default", 3));
+    }
+}

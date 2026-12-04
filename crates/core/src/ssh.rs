@@ -1,0 +1,231 @@
+//! Conexión SSH con russh: sin el binario `ssh`, que en Android no hay.
+//!
+//! Una sola conexión por servidor; cada cosa va por su canal: un `mterm proxy`
+//! por sesión conectada, otro para cada consulta (`ListSessions`…), un shell…
+//! El protocolo de mterm hace una petición "de primer mensaje" por conexión al
+//! daemon, y abrir un canal sobre una conexión ya hecha cuesta un viaje de ida y
+//! vuelta, no un handshake nuevo.
+
+use anyhow::{Context, Result, anyhow, bail};
+use russh::client::{self, Handle};
+use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::{ChannelMsg, Disconnect};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Un servidor, tal y como lo guarda la app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Server {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+}
+
+pub enum Auth {
+    Key(Arc<PrivateKey>),
+    /// Solo para el primer contacto (instalar la clave del dispositivo).
+    Password(String),
+}
+
+/// Por qué no nos fiamos de la clave del servidor.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HostKeyProblem {
+    /// Primera vez que lo vemos: hay que preguntar al usuario y, si acepta,
+    /// reintentar con `accept = Some(fingerprint)`.
+    Unknown { fingerprint: String },
+    /// La clave no es la de siempre. Puede ser una reinstalación… o un ataque:
+    /// no se ofrece aceptarla sin más.
+    Changed { fingerprint: String },
+}
+
+#[derive(Debug)]
+pub enum ConnectError {
+    HostKey(HostKeyProblem),
+    /// El servidor no aceptó la clave/contraseña.
+    AuthRejected,
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Display for ConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint }) => write!(f, "servidor desconocido ({fingerprint})"),
+            ConnectError::HostKey(HostKeyProblem::Changed { fingerprint }) => write!(f, "¡la clave del servidor ha cambiado! ({fingerprint})"),
+            ConnectError::AuthRejected => write!(f, "el servidor rechazó la autenticación"),
+            ConnectError::Other(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+impl std::error::Error for ConnectError {}
+
+impl From<anyhow::Error> for ConnectError {
+    fn from(e: anyhow::Error) -> Self {
+        ConnectError::Other(e)
+    }
+}
+
+/// Qué hacer con la clave del servidor.
+pub struct HostKeyPolicy {
+    /// `known_hosts` propio de la app (formato OpenSSH).
+    pub known_hosts: PathBuf,
+    /// Huella que el usuario ya aceptó para un servidor nuevo.
+    pub accept: Option<String>,
+}
+
+pub fn fingerprint(key: &PublicKey) -> String {
+    key.fingerprint(HashAlg::Sha256).to_string()
+}
+
+struct Client {
+    host: String,
+    port: u16,
+    policy: HostKeyPolicy,
+    problem: Arc<Mutex<Option<HostKeyProblem>>>,
+}
+
+impl client::Handler for Client {
+    type Error = russh::Error;
+
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let PublicKeyOrCertificate::PublicKey { key, .. } = key else {
+            // Certificados de host: sin CA configurada no hay con qué validarlos.
+            return Ok(false);
+        };
+        let fp = fingerprint(key);
+        let verdict = match russh::keys::check_known_hosts_path(&self.host, self.port, key, &self.policy.known_hosts) {
+            Ok(true) => None,
+            Ok(false) if self.policy.accept.as_deref() == Some(fp.as_str()) => {
+                if let Some(dir) = self.policy.known_hosts.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                russh::keys::known_hosts::learn_known_hosts_path(&self.host, self.port, key, &self.policy.known_hosts)?;
+                None
+            }
+            Ok(false) => Some(HostKeyProblem::Unknown { fingerprint: fp }),
+            Err(russh::keys::Error::KeyChanged { .. }) => Some(HostKeyProblem::Changed { fingerprint: fp }),
+            Err(e) => return Err(e.into()),
+        };
+        let ok = verdict.is_none();
+        *self.problem.lock().unwrap() = verdict;
+        Ok(ok)
+    }
+}
+
+/// Una conexión SSH abierta con un servidor.
+pub struct Remote {
+    handle: Handle<Client>,
+    pub server: Server,
+}
+
+/// Lo que devuelve un comando ejecutado en el servidor.
+#[derive(Debug)]
+pub struct Output {
+    pub status: Option<u32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl Remote {
+    pub async fn connect(server: &Server, auth: Auth, policy: HostKeyPolicy) -> Result<Remote, ConnectError> {
+        let config = Arc::new(client::Config {
+            // Un móvil cambia de red y se duerme: mejor enterarse pronto de que
+            // la conexión murió y reconectar que quedarse colgado.
+            keepalive_interval: Some(Duration::from_secs(15)),
+            keepalive_max: 3,
+            ..Default::default()
+        });
+        let problem = Arc::new(Mutex::new(None));
+        let handler = Client { host: server.host.clone(), port: server.port, policy, problem: problem.clone() };
+        let addr = (server.host.as_str(), server.port);
+        let connecting = client::connect(config, addr, handler);
+        let mut handle = match tokio::time::timeout(Duration::from_secs(15), connecting).await {
+            Err(_) => return Err(anyhow!("{}:{} no contesta", server.host, server.port).into()),
+            Ok(Ok(h)) => h,
+            Ok(Err(e)) => {
+                if let Some(p) = problem.lock().unwrap().take() {
+                    return Err(ConnectError::HostKey(p));
+                }
+                return Err(anyhow::Error::from(e).context(format!("conectar con {}:{}", server.host, server.port)).into());
+            }
+        };
+        let ok = match auth {
+            Auth::Key(key) => {
+                let hash = handle.best_supported_rsa_hash().await.context("negociar el hash RSA")?.flatten();
+                handle.authenticate_publickey(&server.user, PrivateKeyWithHashAlg::new(key, hash)).await.context("autenticar con la clave")?.success()
+            }
+            Auth::Password(pw) => handle.authenticate_password(&server.user, pw).await.context("autenticar con contraseña")?.success(),
+        };
+        if !ok {
+            return Err(ConnectError::AuthRejected);
+        }
+        Ok(Remote { handle, server: server.clone() })
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+
+    /// Ejecuta un comando sin terminal y recoge su salida.
+    pub async fn exec(&self, command: &str) -> Result<Output> {
+        let mut ch = self.handle.channel_open_session().await.context("abrir canal")?;
+        ch.exec(true, command).await.context("ejecutar")?;
+        let mut out = Output { status: None, stdout: Vec::new(), stderr: Vec::new() };
+        while let Some(msg) = ch.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => out.stdout.extend_from_slice(&data),
+                ChannelMsg::ExtendedData { data, ext: 1 } => out.stderr.extend_from_slice(&data),
+                ChannelMsg::ExitStatus { exit_status } => out.status = Some(exit_status),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// Canal con el protocolo de mterm: `mterm proxy` en el servidor puentea
+    /// su stdio con el socket del daemon (y lo arranca si no está).
+    pub async fn proxy(&self) -> Result<russh::ChannelStream<client::Msg>> {
+        let ch = self.handle.channel_open_session().await.context("abrir canal")?;
+        // Un shell no interactivo no lee el `.profile`: si mterm está en
+        // ~/.local/bin (donde lo deja install.sh) no estaría en el PATH.
+        ch.exec(true, format!("PATH=\"$HOME/.local/bin:$PATH\" exec {}", MTERM)).await.context("ejecutar mterm proxy")?;
+        Ok(ch.into_stream())
+    }
+
+    /// Canal de sesión para un shell interactivo (ver [`crate::shell`]).
+    pub(crate) async fn session_channel(&self) -> Result<russh::Channel<client::Msg>> {
+        self.handle.channel_open_session().await.context("abrir canal")
+    }
+
+    /// ¿Hay mterm en el servidor? Su versión (`mterm --version`), si la hay.
+    pub async fn mterm_version(&self) -> Result<Option<String>> {
+        let out = self.exec("PATH=\"$HOME/.local/bin:$PATH\" mterm --version").await?;
+        if out.status != Some(0) {
+            return Ok(None);
+        }
+        Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()))
+    }
+
+    /// Añade la línea pública al `authorized_keys` del servidor (si no estaba).
+    /// Pensado para la primera conexión, con contraseña.
+    pub async fn install_key(&self, public_line: &str) -> Result<()> {
+        if public_line.contains('\'') || public_line.contains('\n') {
+            bail!("clave pública con caracteres no válidos");
+        }
+        let script = format!(
+            "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && \
+             (grep -qxF '{public_line}' ~/.ssh/authorized_keys || echo '{public_line}' >> ~/.ssh/authorized_keys)"
+        );
+        let out = self.exec(&script).await?;
+        if out.status != Some(0) {
+            bail!("no se pudo instalar la clave: {}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(())
+    }
+
+    pub async fn close(&self) {
+        let _ = self.handle.disconnect(Disconnect::ByApplication, "", "es").await;
+    }
+}
+
+const MTERM: &str = "mterm proxy";

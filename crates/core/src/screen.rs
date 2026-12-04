@@ -1,0 +1,180 @@
+//! Lo que la interfaz necesita para pintar una pantalla, ya masticado.
+//!
+//! Por JNI conviene pasar pocos arrays planos y grandes, no miles de objetos:
+//! una [`Snapshot`] lleva, por celda, el carácter, los colores ya resueltos a
+//! ARGB según el tema y los atributos. Sale igual de una réplica del daemon
+//! que del emulador local de un shell.
+
+use protocol::replica::Replica;
+use vt::{Attrs, Cell, CellFlags, Color, Modes, Style, Terminal};
+
+pub type Rgb = [u8; 3];
+
+/// Colores. El de serie es el tema oscuro de mterm-gui, para que una sesión
+/// se vea igual en el PC y en el móvil.
+#[derive(Clone)]
+pub struct Theme {
+    pub fg: Rgb,
+    pub bg: Rgb,
+    pub cursor: Rgb,
+    pub palette: [Rgb; 256],
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        let ansi: [Rgb; 16] = [
+            [0x1e, 0x1e, 0x2e],
+            [0xe0, 0x6c, 0x75],
+            [0x98, 0xc3, 0x79],
+            [0xe5, 0xc0, 0x7b],
+            [0x61, 0xaf, 0xef],
+            [0xc6, 0x78, 0xdd],
+            [0x56, 0xb6, 0xc2],
+            [0xc8, 0xcc, 0xd4],
+            [0x5c, 0x63, 0x70],
+            [0xff, 0x7a, 0x85],
+            [0xb5, 0xe8, 0x90],
+            [0xff, 0xd6, 0x8a],
+            [0x7c, 0xc4, 0xff],
+            [0xde, 0x95, 0xf0],
+            [0x6f, 0xd3, 0xdf],
+            [0xff, 0xff, 0xff],
+        ];
+        let mut palette = [[0u8; 3]; 256];
+        palette[..16].copy_from_slice(&ansi);
+        let level = |v: usize| if v == 0 { 0 } else { (55 + v * 40) as u8 };
+        for i in 0..216 {
+            palette[16 + i] = [level(i / 36), level((i / 6) % 6), level(i % 6)];
+        }
+        for i in 0..24 {
+            let g = (8 + i * 10) as u8;
+            palette[232 + i] = [g, g, g];
+        }
+        Theme { fg: [0xd8, 0xd8, 0xd8], bg: [0x1e, 0x1e, 0x2e], cursor: [0xd8, 0xd8, 0xd8], palette }
+    }
+}
+
+impl Theme {
+    fn resolve(&self, c: Color, default: Rgb) -> Rgb {
+        match c {
+            Color::Default => default,
+            Color::Indexed(i) => self.palette[i as usize],
+            Color::Rgb(r, g, b) => [r, g, b],
+        }
+    }
+}
+
+fn argb([r, g, b]: Rgb) -> u32 {
+    0xff00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32
+}
+
+/// Atributos por celda, como bits para la interfaz.
+pub mod attr {
+    pub const BOLD: u16 = 1 << 0;
+    pub const DIM: u16 = 1 << 1;
+    pub const ITALIC: u16 = 1 << 2;
+    pub const UNDERLINE: u16 = 1 << 3;
+    pub const STRIKE: u16 = 1 << 4;
+    /// La celda es la mitad izquierda de un carácter de doble ancho.
+    pub const WIDE: u16 = 1 << 5;
+}
+
+/// Una pantalla lista para pintar, fila a fila (`índice = fila * cols + col`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Snapshot {
+    pub cols: u16,
+    pub rows: u16,
+    /// Punto de código; 0 en la mitad derecha de un carácter ancho (no se pinta).
+    pub chars: Vec<u32>,
+    pub fg: Vec<u32>,
+    pub bg: Vec<u32>,
+    pub attrs: Vec<u16>,
+    /// `None` si el programa lo ocultó (o la vista está en el historial).
+    pub cursor: Option<(u16, u16)>,
+    pub title: Option<String>,
+}
+
+impl Snapshot {
+    fn build<'a>(theme: &Theme, cols: u16, rows: u16, row: impl Fn(usize) -> Option<&'a [Cell]>, style: impl Fn(&Cell) -> Style) -> Snapshot {
+        let n = cols as usize * rows as usize;
+        let mut s = Snapshot { cols, rows, chars: vec![b' ' as u32; n], fg: vec![argb(theme.fg); n], bg: vec![argb(theme.bg); n], attrs: vec![0; n], ..Default::default() };
+        for r in 0..rows as usize {
+            let Some(cells) = row(r) else { continue };
+            for (c, cell) in cells.iter().take(cols as usize).enumerate() {
+                let i = r * cols as usize + c;
+                let st = style(cell);
+                let (mut fg, mut bg) = (theme.resolve(st.fg, theme.fg), theme.resolve(st.bg, theme.bg));
+                if st.attrs.contains(Attrs::INVERSE) {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                if st.attrs.contains(Attrs::HIDDEN) {
+                    fg = bg;
+                }
+                s.fg[i] = argb(fg);
+                s.bg[i] = argb(bg);
+                s.chars[i] = if cell.flags.intersects(CellFlags::WIDE_SPACER | CellFlags::WIDE_PADDING) { 0 } else { cell.ch as u32 };
+                let mut a = 0;
+                for (from, to) in [(Attrs::BOLD, attr::BOLD), (Attrs::DIM, attr::DIM), (Attrs::ITALIC, attr::ITALIC), (Attrs::STRIKETHROUGH, attr::STRIKE)] {
+                    if st.attrs.contains(from) {
+                        a |= to;
+                    }
+                }
+                if st.underline != vt::Underline::None {
+                    a |= attr::UNDERLINE;
+                }
+                if cell.flags.contains(CellFlags::WIDE) {
+                    a |= attr::WIDE;
+                }
+                s.attrs[i] = a;
+            }
+        }
+        s
+    }
+
+    /// De la réplica de un pane de una sesión de mterm.
+    pub fn from_replica(theme: &Theme, r: &Replica) -> Snapshot {
+        let mut s = Self::build(theme, r.cols, r.rows, |i| r.lines.get(i).map(|l| l.cells.as_slice()), |c| r.style(c));
+        let visible = r.modes.is_some_and(|m| m.contains(Modes::CURSOR_VISIBLE)) && r.scroll_offset == 0;
+        s.cursor = visible.then_some((r.cursor.row as u16, r.cursor.col as u16));
+        s.title = r.title.clone();
+        s
+    }
+
+    /// Del emulador local de un shell sin mterm.
+    pub fn from_terminal(theme: &Theme, t: &Terminal) -> Snapshot {
+        let g = t.grid();
+        let mut s = Self::build(theme, g.cols as u16, g.lines as u16, |i| g.rows.get(i).map(|r| r.cells.as_slice()), |c| *t.styles().get(c.style));
+        let cur = t.cursor();
+        s.cursor = t.modes().contains(Modes::CURSOR_VISIBLE).then_some((cur.row as u16, cur.col as u16));
+        s.title = Some(t.title().to_string()).filter(|t| !t.is_empty());
+        s
+    }
+
+    /// Texto de una fila (tests, accesibilidad, copiar).
+    pub fn row_text(&self, row: u16) -> String {
+        let start = row as usize * self.cols as usize;
+        let text: String = self.chars[start..start + self.cols as usize].iter().filter(|&&c| c != 0).filter_map(|&c| char::from_u32(c)).collect();
+        text.trim_end().to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colores_inverso_y_anchos() {
+        let mut t = Terminal::new(6, 2);
+        // Rojo (índice 1), luego vídeo inverso, luego un carácter de doble ancho.
+        t.feed("\x1b[31mA\x1b[0;7mB\x1b[0m界\r\nhola".as_bytes());
+        let theme = Theme::default();
+        let s = Snapshot::from_terminal(&theme, &t);
+        assert_eq!((s.cols, s.rows), (6, 2));
+        assert_eq!(s.row_text(0), "AB界");
+        assert_eq!(s.row_text(1), "hola");
+        assert_eq!(s.fg[0], argb(theme.palette[1]));
+        assert_eq!((s.fg[1], s.bg[1]), (argb(theme.bg), argb(theme.fg)));
+        assert_eq!((s.attrs[2] & attr::WIDE, s.chars[3]), (attr::WIDE, 0));
+        assert_eq!(s.cursor, Some((1, 4)));
+    }
+}
