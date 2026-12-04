@@ -1,0 +1,35 @@
+package es.mterm.android.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/** Ajustes de la app. */
+class Settings(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private val _fontSize = MutableStateFlow(prefs.getFloat("font_size", 13f))
+    /** Tamaño de letra de la terminal, en sp. */
+    val fontSize: StateFlow<Float> = _fontSize
+
+    fun setFontSize(sp: Float) {
+        val v = sp.coerceIn(MIN_FONT, MAX_FONT)
+        prefs.edit().putFloat("font_size", v).apply()
+        _fontSize.value = v
+    }
+
+    /** La línea de `authorized_keys` va con restricciones (ADR 0004). */
+    var restrictedKey: Boolean
+        get() = prefs.getBoolean("restricted_key", true)
+        set(v) = prefs.edit().putBoolean("restricted_key", v).apply()
+
+    /** Intervalo de consulta de agentes para los avisos, en segundos. */
+    var watchInterval: Int
+        get() = prefs.getInt("watch_interval", 20)
+        set(v) = prefs.edit().putInt("watch_interval", v.coerceIn(10, 600)).apply()
+
+    companion object {
+        const val MIN_FONT = 7f
+        const val MAX_FONT = 28f
+    }
+}

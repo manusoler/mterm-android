@@ -45,6 +45,12 @@ pub fn generate_key(comment: &str) -> Res<String> {
     Ok(keys::to_openssh(&keys::generate(comment)?)?)
 }
 
+/// Una privada importada (quizá con frase) en OpenSSH sin cifrar: la app la
+/// guarda cifrada con el Keystore, no con la frase.
+pub fn normalize_key(pem: &str, passphrase: Option<&str>) -> Res<String> {
+    Ok(keys::to_openssh(&keys::from_openssh(pem, passphrase)?)?)
+}
+
 /// Opciones con las que se recomienda dar de alta la clave del móvil (ADR 0004).
 pub const KEY_OPTIONS: &str = "no-agent-forwarding,no-X11-forwarding,no-port-forwarding";
 

@@ -1,0 +1,252 @@
+package es.mterm.android.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import es.mterm.android.MtermApp
+import es.mterm.android.core.MtermException
+import es.mterm.android.data.Agent
+import es.mterm.android.data.SessionInfo
+import es.mterm.android.session.Target
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private sealed interface HomeState {
+    data object Loading : HomeState
+    data class UnknownHost(val fingerprint: String) : HomeState
+    data class ChangedHost(val fingerprint: String) : HomeState
+    data object AuthRejected : HomeState
+    data class Error(val message: String) : HomeState
+    /** `version == null`: sin mterm en el servidor (solo shell). */
+    data class Ready(val version: String?, val sessions: List<SessionInfo>, val agents: List<Agent>, val warning: String? = null) : HomeState
+}
+
+@Composable
+fun ServerHomeScreen(nav: Nav, id: String) {
+    val app = MtermApp.instance
+    val context = LocalContext.current
+    val server = app.servers.get(id) ?: run { nav.pop(); return }
+    var state by remember { mutableStateOf<HomeState>(HomeState.Loading) }
+    var reload by remember { mutableIntStateOf(0) }
+    var accept by remember { mutableStateOf<String?>(null) }
+    var askSession by remember { mutableStateOf(false) }
+    var askPassword by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(reload) {
+        if (state !is HomeState.Ready) state = HomeState.Loading
+        state = try {
+            val remote = app.connections.get(server, accept)
+            withContext(Dispatchers.IO) {
+                val version = remote.mtermVersion()
+                if (version == null) {
+                    HomeState.Ready(null, emptyList(), emptyList())
+                } else {
+                    // Que el daemon no conteste (otra versión de protocolo) no impide usar un shell.
+                    try {
+                        HomeState.Ready(version, SessionInfo.listFromJson(remote.listSessions()), Agent.listFromJson(remote.listAgents()))
+                    } catch (e: MtermException) {
+                        HomeState.Ready(version, emptyList(), emptyList(), e.message)
+                    }
+                }
+            }
+        } catch (e: MtermException) {
+            when (e.kind) {
+                "hostkey-unknown" -> HomeState.UnknownHost(e.message ?: "")
+                "hostkey-changed" -> HomeState.ChangedHost(e.message ?: "")
+                "auth" -> HomeState.AuthRejected
+                else -> {
+                    app.connections.drop(server.id)
+                    HomeState.Error(e.message ?: "error")
+                }
+            }
+        }
+    }
+
+    Scaffold(topBar = {
+        BackBar(server.label, nav) {
+            IconButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, "Actualizar") }
+        }
+    }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            when (val s = state) {
+                HomeState.Loading -> Centered {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(12.dp))
+                    Text("Conectando con ${server.address}…")
+                }
+                is HomeState.UnknownHost -> HostKeyDialog(server.host, s.fingerprint, onAccept = {
+                    accept = s.fingerprint
+                    reload++
+                }, onCancel = { nav.pop() })
+                is HomeState.ChangedHost -> HostKeyChangedDialog(server.host, s.fingerprint) { nav.pop() }
+                HomeState.AuthRejected -> Centered {
+                    Text("El servidor no acepta la clave del móvil", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Añade la clave pública del móvil a ~/.ssh/authorized_keys de ${server.user} en ${server.host}.")
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = { nav.push(Screen.Key) }) { Text("Ver la clave del móvil") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { askPassword = true }) { Text("Instalarla con la contraseña") }
+                }
+                is HomeState.Error -> Centered {
+                    Text("No se pudo conectar", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(s.message, fontFamily = FontFamily.Monospace)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = { reload++ }) { Text("Reintentar") }
+                }
+                is HomeState.Ready -> ReadyContent(
+                    s,
+                    onSession = { nav.openTerminal(server, Target.Mterm(it)) },
+                    onAgent = { nav.openTerminal(server, Target.Mterm(it.session), it.pane) },
+                    onNewSession = { askSession = true },
+                    onShell = { nav.openTerminal(server, Target.Shell) },
+                )
+            }
+        }
+    }
+
+    if (askSession) {
+        TextPrompt("Nueva sesión", "Nombre", confirm = "Abrir", onDone = {
+            askSession = false
+            nav.openTerminal(server, Target.Mterm(it.trim()))
+        }, onCancel = { askSession = false })
+    }
+    if (askPassword) {
+        TextPrompt(
+            "Instalar la clave del móvil", "Contraseña de ${server.user}", password = true, confirm = "Instalar",
+            help = "Se usa una sola vez para añadir la clave a authorized_keys; no se guarda.",
+            onDone = { pw ->
+                askPassword = false
+                scope.launch {
+                    val msg = try {
+                        val r = app.connections.withPassword(server, pw, accept)
+                        withContext(Dispatchers.IO) {
+                            r.use { it.installKey(app.deviceKey.publicLine(app.settings.restrictedKey)) }
+                        }
+                        reload++
+                        "Clave instalada"
+                    } catch (e: MtermException) {
+                        if (e.kind == "auth") "Contraseña rechazada (o el servidor no admite contraseñas)" else e.message
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            },
+            onCancel = { askPassword = false },
+        )
+    }
+}
+
+@Composable
+private fun Centered(content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        content()
+    }
+}
+
+@Composable
+private fun ReadyContent(
+    s: HomeState.Ready,
+    onSession: (String) -> Unit,
+    onAgent: (Agent) -> Unit,
+    onNewSession: () -> Unit,
+    onShell: () -> Unit,
+) {
+    LazyColumn(contentPadding = PaddingValues(12.dp)) {
+        item {
+            Text(s.version ?: "Sin mterm: solo shell SSH (las sesiones no sobreviven a desconexiones)", color = MtermColors.muted)
+            s.warning?.let { Text(it, color = MtermColors.yellow) }
+            Spacer(Modifier.height(12.dp))
+            Row {
+                if (s.version != null) {
+                    Button(onClick = onNewSession) {
+                        Icon(Icons.Default.Add, null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Nueva sesión")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+                OutlinedButton(onClick = onShell) {
+                    Icon(Icons.Default.Terminal, null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Shell SSH")
+                }
+            }
+        }
+        if (s.agents.isNotEmpty()) {
+            item { Section("Agentes") }
+            items(s.agents, key = { "a${it.session}/${it.pane}" }) { a ->
+                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onAgent(a) }) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(a.icon, color = agentColor(a.state), style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("${a.profile} · ${a.projectName}", style = MaterialTheme.typography.titleSmall)
+                            Text(a.detail ?: a.label, color = agentColor(a.state))
+                            Text("sesión ${a.session}${a.branch?.let { " · $it" } ?: ""}", color = MtermColors.muted)
+                        }
+                    }
+                }
+            }
+        }
+        if (s.version != null) {
+            item { Section("Sesiones") }
+            if (s.sessions.isEmpty()) item { Text("Ninguna todavía: crea una con «Nueva sesión».", color = MtermColors.muted) }
+            items(s.sessions, key = { "s${it.name}" }) { ses ->
+                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onSession(ses.name) }) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(ses.name, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${ses.tabs} pestañas · ${ses.panes} panes · ${ses.clients} ${if (ses.clients == 1) "cliente" else "clientes"} conectados",
+                            color = MtermColors.muted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String) {
+    Text(title, style = MaterialTheme.typography.titleSmall, color = MtermColors.accent, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+}

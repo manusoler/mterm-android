@@ -1,0 +1,196 @@
+package es.mterm.android.ui
+
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import es.mterm.android.MtermApp
+import es.mterm.android.core.MtermException
+import es.mterm.android.core.Native
+import es.mterm.android.data.Server
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** La clave del móvil y las formas de darla de alta en un servidor (ADR 0004). */
+@Composable
+fun KeyScreen(nav: Nav) {
+    val app = MtermApp.instance
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var restricted by remember { mutableStateOf(app.settings.restrictedKey) }
+    var version by remember { mutableIntStateOf(0) }
+    var line by remember { mutableStateOf<String?>(null) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(restricted, version) {
+        line = withContext(Dispatchers.IO) { runCatching { app.deviceKey.publicLine(restricted) }.getOrElse { "error: ${it.message}" } }
+    }
+
+    Scaffold(topBar = { BackBar("Clave del móvil", nav) }) { pad ->
+        Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState())) {
+            Text("Para entrar en un servidor con esta clave, su línea tiene que estar en ~/.ssh/authorized_keys del usuario.")
+            Spacer(Modifier.height(12.dp))
+            Card(Modifier.fillMaxWidth()) {
+                SelectionContainer {
+                    Text(line ?: "…", fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Con restricciones")
+                    Text("Sin túneles ni reenvío de agente: si te roban el móvil, la clave no sirve de puente.", color = MtermColors.muted)
+                }
+                Switch(restricted, { restricted = it; app.settings.restrictedKey = it })
+            }
+            Spacer(Modifier.height(16.dp))
+            val l = line ?: ""
+            Button(onClick = { copyToClipboard(context, "clave", l) }, modifier = Modifier.fillMaxWidth()) { Text("Copiar la línea") }
+            OutlinedButton(onClick = { copyToClipboard(context, "comando", Native.installCommand(l), "Comando copiado: pégalo en una shell del servidor") }, modifier = Modifier.fillMaxWidth()) {
+                Text("Copiar el comando que la instala")
+            }
+            OutlinedButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Clave SSH de mterm-android")
+                    .putExtra(Intent.EXTRA_TEXT, "$l\n\nPara instalarla en el servidor:\n${Native.installCommand(l)}\n")
+                context.startActivity(Intent.createChooser(send, "Enviar la clave"))
+            }, modifier = Modifier.fillMaxWidth()) { Text("Compartir (correo, KDE Connect…)") }
+            OutlinedButton(onClick = { dialog = "via" }, modifier = Modifier.fillMaxWidth()) { Text("Instalarla a través de otro servidor…") }
+
+            Spacer(Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(12.dp))
+            Text("Otras opciones", style = MaterialTheme.typography.titleSmall, color = MtermColors.accent)
+            TextButton(onClick = { dialog = "import" }) { Text("Importar una clave privada…") }
+            TextButton(onClick = { dialog = "regen" }) { Text("Generar una clave nueva…", color = MtermColors.red) }
+        }
+    }
+
+    when (dialog) {
+        "regen" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("¿Generar una clave nueva?") },
+            text = { Text("La actual deja de existir: no podrás entrar en los servidores que la tengan hasta instalar la nueva.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    dialog = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { app.deviceKey.regenerate() }
+                        app.connections.dropAll()
+                        version++
+                    }
+                }) { Text("Generar") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancelar") } },
+        )
+        "import" -> ImportDialog(onDone = { pem, pass ->
+            dialog = null
+            scope.launch {
+                val msg = withContext(Dispatchers.IO) {
+                    runCatching { app.deviceKey.import(pem, pass) }.fold({ "Clave importada" }, { "No se pudo leer: ${it.message}" })
+                }
+                app.connections.dropAll()
+                version++
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        }, onCancel = { dialog = null })
+        "via" -> ViaServerDialog(app.servers.servers.collectAsState().value, onDone = { via, target ->
+            dialog = null
+            scope.launch {
+                val msg = try {
+                    val remote = app.connections.get(via)
+                    val cmd = Native.installCommand(line ?: "")
+                    val sshTarget = "-p ${target.port} ${target.user}@${target.host}"
+                    withContext(Dispatchers.IO) {
+                        remote.exec("ssh -o BatchMode=yes -o ConnectTimeout=10 $sshTarget ${shellQuote(cmd)}")
+                    }
+                    "Clave instalada en ${target.label} a través de ${via.label}"
+                } catch (e: MtermException) {
+                    "No se pudo: ${e.message}"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        }, onCancel = { dialog = null })
+    }
+}
+
+/** Comillas simples de shell. */
+fun shellQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
+
+@Composable
+private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit) {
+    var pem by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Importar clave privada") },
+        text = {
+            Column {
+                Text("Pega una clave en formato OpenSSH. Mejor una propia del móvil que la del PC: así puedes quitarle el acceso solo a él.", color = MtermColors.muted)
+                OutlinedTextField(pem, { pem = it }, label = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") }, minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(pass, { pass = it }, label = { Text("Frase (si tiene)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton(enabled = pem.contains("PRIVATE KEY"), onClick = { onDone(pem.trim() + "\n", pass.ifBlank { null }) }) { Text("Importar") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun ViaServerDialog(servers: List<Server>, onDone: (Server, Server) -> Unit, onCancel: () -> Unit) {
+    var via by remember { mutableStateOf<Server?>(null) }
+    var target by remember { mutableStateOf<Server?>(null) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Instalar a través de otro servidor") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Desde un servidor en el que el móvil ya entra (A) se ejecuta ssh hacia el otro (B) para añadir la clave. A tiene que poder entrar en B con su propia clave.", color = MtermColors.muted)
+                Spacer(Modifier.height(8.dp))
+                Text("A (ya entra el móvil):", style = MaterialTheme.typography.titleSmall)
+                servers.forEach { s -> DropdownMenuItem(text = { Text(s.label) }, onClick = { via = s }, leadingIcon = { RadioButton(via == s, { via = s }) }) }
+                Text("B (instalar aquí):", style = MaterialTheme.typography.titleSmall)
+                servers.filter { it != via }.forEach { s -> DropdownMenuItem(text = { Text(s.label) }, onClick = { target = s }, leadingIcon = { RadioButton(target == s, { target = s }) }) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = via != null && target != null && via != target, onClick = { onDone(via!!, target!!) }) { Text("Instalar") }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
+    )
+}

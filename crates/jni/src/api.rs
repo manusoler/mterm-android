@@ -101,6 +101,14 @@ pub extern "system" fn Java_es_mterm_android_core_Native_publicLine(mut env: JNI
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_normalizeKey(mut env: JNIEnv, _: JClass, pem: JString, passphrase: JString) -> jstring {
+    let pem = string(&mut env, &pem).unwrap_or_default();
+    let pass = string(&mut env, &passphrase).filter(|p| !p.is_empty());
+    let r = bridge::normalize_key(&pem, pass.as_deref());
+    ret_str(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_es_mterm_android_core_Native_installCommand(mut env: JNIEnv, _: JClass, line: JString) -> jstring {
     let line = string(&mut env, &line).unwrap_or_default();
     jstr(&mut env, &bridge::install_command(&line))

@@ -1,0 +1,113 @@
+package es.mterm.android.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Un servidor guardado. */
+data class Server(
+    val id: String,
+    val name: String,
+    val host: String,
+    val port: Int = 22,
+    val user: String,
+    /** Avisar cuando un agente de este servidor te necesite. */
+    val notify: Boolean = false,
+) {
+    val label: String get() = name.ifBlank { host }
+    val address: String get() = if (port == 22) "$user@$host" else "$user@$host:$port"
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id).put("name", name).put("host", host).put("port", port)
+        .put("user", user).put("notify", notify)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Server(
+            id = o.getString("id"),
+            name = o.optString("name"),
+            host = o.getString("host"),
+            port = o.optInt("port", 22),
+            user = o.getString("user"),
+            notify = o.optBoolean("notify", false),
+        )
+    }
+}
+
+/** Una sesión del daemon de un servidor. */
+data class SessionInfo(val name: String, val clients: Int, val tabs: Int, val panes: Int) {
+    companion object {
+        /** `SessionInfo` de mterm serializado por serde: un objeto con sus campos. */
+        fun listFromJson(json: String): List<SessionInfo> = JSONArray(json).objects().map {
+            SessionInfo(it.getString("name"), it.optInt("clients"), it.optInt("tabs"), it.optInt("panes"))
+        }
+    }
+}
+
+/** Un agente de código (ver `agents_json` en el puente). */
+data class Agent(
+    val pane: Int,
+    val session: String,
+    val profile: String,
+    val state: String,
+    val label: String,
+    val icon: String,
+    val urgency: Int,
+    val sinceMs: Long,
+    val detail: String?,
+    val project: String,
+    val branch: String?,
+) {
+    val needsYou: Boolean get() = state == "needs-input"
+    val projectName: String get() = project.trimEnd('/').substringAfterLast('/')
+
+    companion object {
+        fun listFromJson(json: String): List<Agent> = listFromArray(JSONArray(json))
+        fun listFromArray(a: JSONArray): List<Agent> = a.objects().map {
+            Agent(
+                pane = it.getInt("pane"),
+                session = it.getString("session"),
+                profile = it.getString("profile"),
+                state = it.getString("state"),
+                label = it.getString("label"),
+                icon = it.getString("icon"),
+                urgency = it.optInt("urgency", 9),
+                sinceMs = it.optLong("since_ms"),
+                detail = it.optStringOrNull("detail"),
+                project = it.optString("project"),
+                branch = it.optStringOrNull("branch"),
+            )
+        }.sortedWith(compareBy({ it.urgency }, { it.sinceMs }))
+    }
+}
+
+/** Pestaña del layout de una sesión. `agent`: estado del agente más urgente. */
+data class Tab(val id: Int, val title: String, val active: Boolean, val agent: String?)
+data class PaneRect(val pane: Int, val x: Int, val y: Int, val w: Int, val h: Int)
+
+data class Layout(val cols: Int, val rows: Int, val tabs: List<Tab>, val panes: List<PaneRect>, val focus: Int, val zoomed: Boolean) {
+    val focusRect: PaneRect? get() = panes.firstOrNull { it.pane == focus }
+
+    companion object {
+        fun fromJson(o: JSONObject) = Layout(
+            cols = o.optInt("cols"),
+            rows = o.optInt("rows"),
+            tabs = o.getJSONArray("tabs").objects().map {
+                // `agent` es un `AgentState` de serde: "Working" o {"Exited": {...}}.
+                val agent = when (val a = it.opt("agent")) {
+                    is String -> a
+                    is JSONObject -> a.keys().asSequence().firstOrNull()
+                    else -> null
+                }
+                Tab(it.getInt("id"), it.optString("title"), it.optBoolean("active"), agent)
+            },
+            panes = o.getJSONArray("panes").objects().map {
+                PaneRect(it.getInt("pane"), it.getInt("x"), it.getInt("y"), it.getInt("w"), it.getInt("h"))
+            },
+            focus = o.optInt("focus"),
+            zoomed = o.optBoolean("zoomed"),
+        )
+    }
+}
+
+fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+
+fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key).takeIf { has(key) }

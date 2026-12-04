@@ -1,0 +1,249 @@
+package es.mterm.android.session
+
+import es.mterm.android.Foreground
+import es.mterm.android.core.Conn
+import es.mterm.android.core.MtermException
+import es.mterm.android.core.Snapshot
+import es.mterm.android.data.Agent
+import es.mterm.android.data.Layout
+import es.mterm.android.data.Server
+import es.mterm.android.data.objects
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** A qué se conecta una terminal. */
+sealed interface Target {
+    /** Una sesión del daemon de mterm (se crea si no existe). */
+    data class Mterm(val session: String) : Target
+    /** Shell SSH normal, para servidores sin mterm. */
+    data object Shell : Target
+}
+
+sealed interface Status {
+    data object Connecting : Status
+    data object Connected : Status
+    /** Se cayó; se reintenta solo (`attempt` intentos fallidos seguidos). */
+    data class Reconnecting(val reason: String, val attempt: Int) : Status
+    /** Terminó de forma normal (la sesión o el shell acabaron). */
+    data class Ended(val reason: String) : Status
+    /** No se pudo conectar y no tiene sentido reintentar solo. */
+    data class Failed(val kind: String, val message: String) : Status
+}
+
+/**
+ * Una terminal abierta: conexión, sondeo de eventos y reconexión.
+ *
+ * Con mterm, si se pierde la conexión (red, móvil dormido) se reintenta con
+ * espera creciente, y enseguida si vuelve la red o la app a primer plano: la
+ * sesión sigue en el servidor y al volver llega un frame completo.
+ */
+class TerminalSession(
+    val server: Server,
+    val target: Target,
+    private val connections: Connections,
+    /** Pane que enfocar al conectar (p. ej. el agente de una notificación). */
+    private var focusPane: Int? = null,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _status = MutableStateFlow<Status>(Status.Connecting)
+    val status: StateFlow<Status> = _status
+    private val _layout = MutableStateFlow<Layout?>(null)
+    val layout: StateFlow<Layout?> = _layout
+    private val _agents = MutableStateFlow<List<Agent>>(emptyList())
+    val agents: StateFlow<List<Agent>> = _agents
+    private val _title = MutableStateFlow<String?>(null)
+    val title: StateFlow<String?> = _title
+    /** Sube cada vez que cambia la pantalla del pane que se ve. */
+    private val _screen = MutableStateFlow(0L)
+    val screen: StateFlow<Long> = _screen
+    private val _messages = MutableSharedFlow<Message>(extraBufferCapacity = 16)
+    val messages: SharedFlow<Message> = _messages
+
+    sealed interface Message {
+        data class Notice(val text: String) : Message
+        data object Bell : Message
+        /** OSC 52: el programa quiere poner esto en el portapapeles (base64). */
+        data class Clipboard(val base64: String) : Message
+    }
+
+    @Volatile private var conn: Conn? = null
+    @Volatile private var size: Pair<Int, Int>? = null
+    @Volatile private var closed = false
+    private val sizeKnown = CompletableDeferred<Unit>()
+    private val kick = Channel<Unit>(Channel.CONFLATED)
+    private var job: Job? = null
+    private val onForeground: (Boolean) -> Unit = { fg ->
+        conn?.let { c -> scope.launch { runCatching { c.setActive(fg) } } }
+        if (fg) kick.trySend(Unit)
+    }
+
+    val isShell: Boolean get() = target is Target.Shell
+
+    fun start() {
+        if (job?.isActive == true) return
+        _status.value = Status.Connecting
+        job = scope.launch { run() }
+        Foreground.listen(onForeground)
+        scope.launch {
+            NetworkWatcher.changes.drop(1).collect {
+                // Red nueva: las conexiones de la anterior están muertas aunque
+                // aún no lo sepan (el keepalive tardaría ~45 s en notarlo).
+                connections.drop(server.id)
+                kick.trySend(Unit)
+            }
+        }
+    }
+
+    /** Tras un fallo que no se reintenta solo (`Failed`), volver a intentarlo. */
+    fun retry() {
+        job?.cancel()
+        job = scope.launch { run() }
+    }
+
+    /** Lo llama la vista al medir: tamaño en celdas. */
+    fun resize(cols: Int, rows: Int) {
+        if (cols <= 0 || rows <= 0 || size == cols to rows) return
+        size = cols to rows
+        sizeKnown.complete(Unit)
+        conn?.let { c -> runCatching { c.resize(cols, rows) } }
+    }
+
+    fun input(data: ByteArray) {
+        val c = conn ?: return
+        runCatching { c.input(data) }
+    }
+
+    /** Comando de mterm por nombre (`tab.new`, `pane.focus_id 3`…). */
+    fun command(text: String): Boolean = conn?.let { runCatching { it.command(text) }.getOrDefault(false) } ?: false
+
+    fun snapshot(): Snapshot? = conn?.let { runCatching { it.snapshot(0) }.getOrNull() }
+
+    fun screenText(): String = conn?.let { runCatching { it.text(0) }.getOrNull() } ?: ""
+
+    /** Se desconecta; con mterm la sesión sigue viva en el servidor. */
+    fun close() {
+        if (closed) return
+        closed = true
+        Foreground.unlisten(onForeground)
+        kick.trySend(Unit)
+        val c = conn
+        conn = null
+        scope.launch {
+            runCatching { c?.close() }
+            scope.cancel()
+        }
+    }
+
+    private suspend fun run() {
+        sizeKnown.await()
+        var attempt = 0
+        var everConnected = false
+        while (!closed) {
+            val (cols, rows) = size ?: return
+            var reason: String
+            try {
+                val remote = connections.get(server)
+                val c = when (target) {
+                    is Target.Mterm -> remote.attach(target.session, cols, rows)
+                    Target.Shell -> remote.openShell(cols, rows)
+                }
+                conn = c
+                everConnected = true
+                attempt = 0
+                _status.value = Status.Connected
+                runCatching { c.setActive(Foreground.value) }
+                size?.let { (c2, r2) -> if (c2 != cols || r2 != rows) c.resize(c2, r2) }
+                focusPane?.let { c.command("pane.focus_id $it"); focusPane = null }
+                val end = pollLoop(c)
+                conn = null
+                runCatching { c.close() }
+                when (end) {
+                    End.Closed -> return
+                    End.SessionEnded -> { _status.value = Status.Ended("La sesión ha terminado"); return }
+                    End.ShellExited -> { _status.value = Status.Ended("El shell ha terminado"); return }
+                    is End.Lost -> reason = end.reason ?: "conexión perdida"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: MtermException) {
+                // Clave del servidor o autenticación: reintentar solo no lo arregla.
+                if (e.kind != "error" || !everConnected) {
+                    _status.value = Status.Failed(e.kind, e.message ?: e.kind)
+                    return
+                }
+                reason = e.message ?: "error"
+            } catch (e: Exception) {
+                if (!everConnected) {
+                    _status.value = Status.Failed("error", e.message ?: e.toString())
+                    return
+                }
+                reason = e.message ?: e.toString()
+            }
+            if (closed) return
+            if (target is Target.Shell) {
+                _status.value = Status.Ended("Conexión perdida: $reason (un shell sin mterm no sobrevive a eso)")
+                return
+            }
+            attempt++
+            _status.value = Status.Reconnecting(reason, attempt)
+            val wait = minOf(30_000L, 1000L shl minOf(attempt, 5))
+            withTimeoutOrNull(wait) { kick.receive() }
+        }
+    }
+
+    private sealed interface End {
+        data object Closed : End
+        data object SessionEnded : End
+        data object ShellExited : End
+        data class Lost(val reason: String?) : End
+    }
+
+    private fun pollLoop(c: Conn): End {
+        while (!closed) {
+            val json = runCatching { c.poll(500) }.getOrElse { return End.Lost(it.message) } ?: continue
+            for (o in JSONArray(json).objects()) {
+                handle(o)?.let { return it }
+            }
+        }
+        return End.Closed
+    }
+
+    private fun handle(o: JSONObject): End? {
+        when (o.getString("t")) {
+            "screen" -> {
+                val pane = o.optInt("pane")
+                if (isShell || pane == _layout.value?.focus || _layout.value == null) _screen.value++
+            }
+            "layout" -> {
+                _layout.value = Layout.fromJson(o.getJSONObject("layout"))
+                _screen.value++
+            }
+            "agents" -> _agents.value = Agent.listFromArray(o.getJSONArray("agents"))
+            "title" -> _title.value = o.optString("title").ifBlank { null }
+            "bell" -> _messages.tryEmit(Message.Bell)
+            "notice" -> _messages.tryEmit(Message.Notice(o.optString("text")))
+            "notification" -> _messages.tryEmit(Message.Notice(o.optString("body")))
+            "clipboard" -> _messages.tryEmit(Message.Clipboard(o.optString("base64")))
+            "exited" -> if (isShell) return End.ShellExited
+            "ended" -> return End.SessionEnded
+            "disconnected" -> return End.Lost(if (o.isNull("error")) null else o.optString("error"))
+        }
+        return null
+    }
+}

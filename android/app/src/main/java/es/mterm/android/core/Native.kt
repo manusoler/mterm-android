@@ -1,0 +1,48 @@
+package es.mterm.android.core
+
+/**
+ * Funciones del núcleo en Rust (`crates/jni`). Casi todas **bloquean** (red):
+ * llamarlas desde `Dispatchers.IO`, nunca desde el hilo de la interfaz.
+ * Los `Long` son handles; no usarlos directamente: ver [Remote] y [Conn].
+ */
+object Native {
+    init {
+        System.loadLibrary("mterm_mobile")
+    }
+
+    @JvmStatic external fun generateKey(comment: String): String
+    @JvmStatic external fun normalizeKey(pem: String, passphrase: String?): String
+    @JvmStatic external fun publicLine(pem: String, passphrase: String?, restricted: Boolean): String
+    @JvmStatic external fun installCommand(line: String): String
+
+    @JvmStatic external fun connect(
+        host: String, port: Int, user: String,
+        keyPem: String?, password: String?,
+        knownHosts: String, accept: String?,
+    ): Long
+    @JvmStatic external fun remoteMtermVersion(h: Long): String?
+    @JvmStatic external fun remoteListSessions(h: Long): String
+    @JvmStatic external fun remoteListAgents(h: Long): String
+    @JvmStatic external fun remoteInstallKey(h: Long, line: String)
+    @JvmStatic external fun remoteExec(h: Long, command: String): String
+    @JvmStatic external fun remoteIsClosed(h: Long): Boolean
+    @JvmStatic external fun remoteClose(h: Long)
+    @JvmStatic external fun attach(h: Long, session: String, cols: Int, rows: Int): Long
+    @JvmStatic external fun openShell(h: Long, cols: Int, rows: Int): Long
+
+    @JvmStatic external fun connInput(h: Long, data: ByteArray)
+    @JvmStatic external fun connResize(h: Long, cols: Int, rows: Int)
+    @JvmStatic external fun connSetActive(h: Long, active: Boolean)
+    @JvmStatic external fun connCommand(h: Long, text: String): Boolean
+    @JvmStatic external fun connIsShell(h: Long): Boolean
+    @JvmStatic external fun connHost(h: Long): String?
+    @JvmStatic external fun connPoll(h: Long, timeoutMs: Int): String?
+    @JvmStatic external fun connSnapshot(h: Long, pane: Int): IntArray?
+    @JvmStatic external fun connText(h: Long, pane: Int): String
+    @JvmStatic external fun connClose(h: Long)
+}
+
+/** Error del núcleo. [kind]: `hostkey-unknown`, `hostkey-changed`, `auth` o `error`. */
+class MtermException(raw: String) : Exception(raw.substringAfter('\n')) {
+    val kind: String = raw.substringBefore('\n')
+}

@@ -1,0 +1,164 @@
+package es.mterm.android.service
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import es.mterm.android.Foreground
+import es.mterm.android.MtermApp
+import es.mterm.android.R
+import es.mterm.android.core.MtermException
+import es.mterm.android.data.Agent
+import es.mterm.android.data.Server
+import es.mterm.android.session.Target
+import es.mterm.android.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Vigila los agentes de los servidores con avisos activados y lanza una
+ * notificación cuando uno pasa a necesitarte (o termina con error).
+ *
+ * Servicio en primer plano: Android mata pronto las conexiones de una app en
+ * segundo plano. Consulta `ListAgents` cada pocos segundos por la conexión SSH
+ * ya abierta (un canal nuevo cada vez: barato).
+ */
+class AgentWatchService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var started = false
+    /** Último estado visto de cada agente: "servidor/sesión/pane" → estado. */
+    private val last = HashMap<String, String>()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        createChannels(this)
+        val watched = MtermApp.instance.servers.servers.value.filter { it.notify }
+        if (watched.isEmpty()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        ServiceCompat.startForeground(
+            this, ONGOING_ID, ongoing(watched.size),
+            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
+        )
+        if (!started) {
+            started = true
+            scope.launch { loop() }
+        }
+        return START_STICKY
+    }
+
+    private suspend fun loop() {
+        val app = MtermApp.instance
+        while (scope.isActive) {
+            val watched = app.servers.servers.value.filter { it.notify }
+            if (watched.isEmpty()) {
+                stopSelf()
+                return
+            }
+            for (server in watched) {
+                try {
+                    val agents = Agent.listFromJson(app.connections.get(server).listAgents())
+                    check(server, agents)
+                } catch (e: MtermException) {
+                    // Sin red o servidor caído: se reintenta en la próxima vuelta con una conexión nueva.
+                    app.connections.drop(server.id)
+                }
+            }
+            delay(app.settings.watchInterval * 1000L)
+        }
+    }
+
+    private fun check(server: Server, agents: List<Agent>) {
+        val seen = HashSet<String>()
+        for (a in agents) {
+            val key = "${server.id}/${a.session}/${a.pane}"
+            seen += key
+            val before = last.put(key, a.state)
+            val alert = a.state == "needs-input" || a.state == "error"
+            if (alert && before != a.state && !isVisible(server, a)) notify(server, a, key)
+            if (!alert) NotificationManagerCompat.from(this).cancel(key, ALERT_ID)
+        }
+        last.keys.removeAll { it.startsWith("${server.id}/") && it !in seen }
+    }
+
+    /** No avisar de lo que el usuario ya tiene delante. */
+    private fun isVisible(server: Server, a: Agent): Boolean {
+        if (!Foreground.value) return false
+        val t = MainActivity.visibleTerminal() ?: return false
+        return t.server.id == server.id && t.target == Target.Mterm(a.session) && t.layout.value?.focus == a.pane
+    }
+
+    private fun notify(server: Server, a: Agent, key: String) {
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_SERVER, server.id)
+            .putExtra(MainActivity.EXTRA_SESSION, a.session)
+            .putExtra(MainActivity.EXTRA_PANE, a.pane)
+        val pi = PendingIntent.getActivity(this, key.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val title = if (a.state == "error") "${a.profile} terminó con error" else "${a.profile} te necesita"
+        val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_mterm)
+            .setContentTitle("$title · ${server.label}")
+            .setContentText(a.detail ?: "${a.projectName} (sesión ${a.session})")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(a.detail, "${a.projectName} · sesión ${a.session}").joinToString("\n")))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        runCatching { NotificationManagerCompat.from(this).notify(key, ALERT_ID, n) }
+    }
+
+    private fun ongoing(count: Int) = NotificationCompat.Builder(this, CHANNEL_SERVICE)
+        .setSmallIcon(R.drawable.ic_stat_mterm)
+        .setContentTitle("Vigilando agentes")
+        .setContentText("$count ${if (count == 1) "servidor" else "servidores"}")
+        .setOngoing(true)
+        .setPriority(NotificationCompat.PRIORITY_MIN)
+        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+        .build()
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val CHANNEL_ALERTS = "agents"
+        private const val CHANNEL_SERVICE = "watch"
+        private const val ONGOING_ID = 1
+        private const val ALERT_ID = 2
+
+        /** Arranca o para el servicio según haya servidores con avisos. */
+        fun sync(context: Context) {
+            val any = MtermApp.instance.servers.servers.value.any { it.notify }
+            val intent = Intent(context, AgentWatchService::class.java)
+            if (any) {
+                runCatching { context.startForegroundService(intent) }
+            } else {
+                context.stopService(intent)
+            }
+        }
+
+        fun createChannels(context: Context) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERTS, "Agentes que te necesitan", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_SERVICE, "Vigilancia de agentes", NotificationManager.IMPORTANCE_MIN))
+        }
+    }
+}

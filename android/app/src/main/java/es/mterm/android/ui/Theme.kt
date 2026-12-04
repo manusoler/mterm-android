@@ -1,0 +1,58 @@
+package es.mterm.android.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+
+/** Colores del tema oscuro de mterm-gui, para que la app se sienta de la familia. */
+object MtermColors {
+    val bg = Color(0xff1e1e2e)
+    val surface = Color(0xff262637)
+    val fg = Color(0xffd8d8d8)
+    val accent = Color(0xff61afef)
+    val green = Color(0xff98c379)
+    val yellow = Color(0xffe5c07b)
+    val red = Color(0xffe06c75)
+    val muted = Color(0xff8a8fa0)
+}
+
+@Composable
+fun MtermTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = MtermColors.accent,
+            onPrimary = MtermColors.bg,
+            secondary = MtermColors.green,
+            background = MtermColors.bg,
+            onBackground = MtermColors.fg,
+            surface = MtermColors.bg,
+            onSurface = MtermColors.fg,
+            surfaceVariant = MtermColors.surface,
+            onSurfaceVariant = MtermColors.muted,
+            surfaceContainer = MtermColors.surface,
+            surfaceContainerHigh = MtermColors.surface,
+            error = MtermColors.red,
+        ),
+        content = content,
+    )
+}
+
+/** Color del estado de un agente (`agents_json`: working, needs-input, idle, error…). */
+fun agentColor(state: String?): Color = when (state) {
+    "needs-input", "NeedsInput" -> MtermColors.yellow
+    "error" -> MtermColors.red
+    "working", "Working", "starting", "Starting" -> MtermColors.accent
+    "idle", "Idle" -> MtermColors.green
+    else -> MtermColors.muted
+}
+
+/** Icono del estado de agente de una pestaña (`AgentState` de serde). */
+fun agentIcon(state: String?): String = when (state) {
+    "NeedsInput" -> "⚠"
+    "Working" -> "●"
+    "Starting" -> "…"
+    "Idle" -> "✓"
+    "Exited" -> "■"
+    else -> ""
+}

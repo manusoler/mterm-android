@@ -1,0 +1,86 @@
+package es.mterm.android.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import es.mterm.android.MtermApp
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ServersScreen(nav: Nav) {
+    val servers by MtermApp.instance.servers.servers.collectAsState()
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("mterm") },
+                actions = {
+                    IconButton(onClick = { nav.push(Screen.Key) }) { Icon(Icons.Default.Key, "Clave del móvil") }
+                    IconButton(onClick = { nav.push(Screen.Settings) }) { Icon(Icons.Default.Settings, "Ajustes") }
+                },
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { nav.push(Screen.EditServer(null)) }) { Icon(Icons.Default.Add, "Añadir servidor") }
+        },
+    ) { pad ->
+        if (servers.isEmpty()) {
+            Column(Modifier.padding(pad).padding(24.dp).fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                Text("Sin servidores", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(12.dp))
+                Text("Añade uno con +. Si solo admite claves, primero copia la clave del móvil (icono de la llave) en su ~/.ssh/authorized_keys.")
+            }
+        } else {
+            LazyColumn(contentPadding = PaddingValues(12.dp), modifier = Modifier.padding(pad)) {
+                items(servers, key = { it.id }) { s ->
+                    Card(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable { nav.push(Screen.ServerHome(s.id)) },
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(s.label, style = MaterialTheme.typography.titleMedium)
+                                Text(s.address, fontFamily = FontFamily.Monospace, color = MtermColors.muted)
+                            }
+                            if (s.notify) {
+                                Icon(Icons.Default.Notifications, "Avisos activados", tint = MtermColors.muted)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            IconButton(onClick = { nav.push(Screen.EditServer(s.id)) }) { Icon(Icons.Default.Edit, "Editar") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

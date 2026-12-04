@@ -1,0 +1,43 @@
+package es.mterm.android.ui
+
+import es.mterm.android.ui.KeyEncoder.Key
+import es.mterm.android.ui.KeyEncoder.Mods
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class KeyEncoderTest {
+    private fun s(b: ByteArray) = String(b)
+
+    @Test
+    fun flechas_normales_de_aplicacion_y_con_modificadores() {
+        assertEquals("\u001b[A", s(KeyEncoder.key(Key.UP)))
+        assertEquals("\u001bOA", s(KeyEncoder.key(Key.UP, cursorKeysApp = true)))
+        assertEquals("\u001b[1;5D", s(KeyEncoder.key(Key.LEFT, Mods(ctrl = true))))
+        assertEquals("\u001b[1;3C", s(KeyEncoder.key(Key.RIGHT, Mods(alt = true), cursorKeysApp = true)))
+    }
+
+    @Test
+    fun teclas_de_edicion_y_funcion() {
+        assertEquals("\u001b[5~", s(KeyEncoder.key(Key.PAGE_UP)))
+        assertEquals("\u001b[3;2~", s(KeyEncoder.key(Key.DELETE, Mods(shift = true))))
+        assertEquals("\u001bOP", s(KeyEncoder.key(Key.F1)))
+        assertEquals("\u001b[24~", s(KeyEncoder.key(Key.F12)))
+        assertEquals("\u007f", s(KeyEncoder.key(Key.BACKSPACE)))
+        assertEquals("\u001b[Z", s(KeyEncoder.key(Key.TAB, Mods(shift = true))))
+    }
+
+    @Test
+    fun ctrl_y_alt_sobre_texto() {
+        assertEquals("\u0003", s(KeyEncoder.text("c", Mods(ctrl = true))))
+        assertEquals("\u0001", s(KeyEncoder.text("A", Mods(ctrl = true))))
+        assertEquals("\u001bx", s(KeyEncoder.text("x", Mods(alt = true))))
+        assertEquals("\u001b\u0003", s(KeyEncoder.text("c", Mods(ctrl = true, alt = true))))
+        assertEquals("ls\r", s(KeyEncoder.text("ls\n")))
+    }
+
+    @Test
+    fun pegado_entre_corchetes() {
+        assertEquals("a\rb", s(KeyEncoder.paste("a\nb", false)))
+        assertEquals("\u001b[200~ab\u001b[201~", s(KeyEncoder.paste("a\u001b[201~b", true)))
+    }
+}

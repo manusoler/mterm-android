@@ -1,0 +1,339 @@
+package es.mterm.android.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.InputType
+import android.util.TypedValue
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import es.mterm.android.core.Snapshot
+import es.mterm.android.ui.KeyEncoder.Key
+import es.mterm.android.ui.KeyEncoder.Mods
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Pinta una [Snapshot] y recoge teclado y gestos.
+ *
+ * Pinta con un `Canvas` normal: fondos por tramos del mismo color y texto por
+ * tramos ASCII del mismo estilo (lo que no es ASCII, celda a celda, para que una
+ * fuente de respaldo con otro ancho no descuadre la fila).
+ */
+@SuppressLint("ViewConstructor")
+class TerminalView(context: Context, private val callbacks: Callbacks) : View(context) {
+
+    interface Callbacks {
+        /** Tamaño en celdas al medir o cambiar la letra. */
+        fun onGridSize(cols: Int, rows: Int)
+        fun onInput(data: ByteArray)
+        /** Desplazamiento con el dedo, en líneas (positivo = hacia atrás). */
+        fun onScrollLines(lines: Int)
+        fun onFontSize(sp: Float)
+        fun onLongPress()
+        /** Modificadores de la fila de teclas extra (se consumen al usarse). */
+        fun takeMods(): Mods
+    }
+
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
+    private val bgPaint = Paint()
+    private var cellW = 1f
+    private var cellH = 1f
+    private var baseline = 0f
+    private var fontSp = 13f
+    private var snapshot: Snapshot? = null
+    var defaultBg: Int = 0xff1e1e2e.toInt()
+    var cursorColor: Int = 0xffd8d8d8.toInt()
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+        setFontSize(fontSp)
+    }
+
+    fun setFontSize(sp: Float) {
+        fontSp = sp
+        textPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
+        cellW = textPaint.measureText("M")
+        val fm = textPaint.fontMetrics
+        cellH = (fm.descent - fm.ascent).let { kotlin.math.ceil(it) }
+        baseline = -fm.ascent
+        reportSize(width, height)
+        invalidate()
+    }
+
+    fun setSnapshot(s: Snapshot?) {
+        snapshot = s
+        invalidate()
+    }
+
+    private fun reportSize(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        callbacks.onGridSize(max(1, (w / cellW).toInt()), max(1, (h / cellH).toInt()))
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = reportSize(w, h)
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(defaultBg)
+        val s = snapshot ?: return
+        val cols = s.cols
+        val sb = StringBuilder()
+        for (r in 0 until s.rows) {
+            val y = r * cellH
+            // Fondos por tramos.
+            var c = 0
+            while (c < cols) {
+                val bg = s.bg(r * cols + c)
+                var e = c + 1
+                while (e < cols && s.bg(r * cols + e) == bg) e++
+                if (bg != defaultBg) {
+                    bgPaint.color = bg
+                    canvas.drawRect(c * cellW, y, e * cellW, y + cellH, bgPaint)
+                }
+                c = e
+            }
+            // Texto por tramos.
+            c = 0
+            while (c < cols) {
+                val i = r * cols + c
+                val ch = s.char(i)
+                if (ch == 0 || ch == ' '.code) { c++; continue }
+                val fg = s.fg(i)
+                val attrs = s.attrs(i)
+                style(fg, attrs)
+                if (ch < 0x80 && attrs and Snapshot.ATTR_WIDE == 0) {
+                    sb.setLength(0)
+                    var e = c
+                    while (e < cols) {
+                        val j = r * cols + e
+                        val cj = s.char(j)
+                        if (cj >= 0x80 || cj == 0 || s.fg(j) != fg || s.attrs(j) != attrs) break
+                        sb.append(cj.toChar())
+                        e++
+                    }
+                    canvas.drawText(sb, 0, sb.length, c * cellW, y + baseline, textPaint)
+                    decorate(canvas, attrs, c, e, y)
+                    c = e
+                } else {
+                    val text = String(Character.toChars(ch))
+                    val wide = attrs and Snapshot.ATTR_WIDE != 0
+                    val span = if (wide) 2 else 1
+                    // Centrado en su hueco: los glifos de respaldo no miden lo mismo que la monoespaciada.
+                    val w = textPaint.measureText(text)
+                    canvas.drawText(text, c * cellW + (span * cellW - w) / 2, y + baseline, textPaint)
+                    decorate(canvas, attrs, c, c + span, y)
+                    c += span
+                }
+            }
+        }
+        // Cursor: bloque con el carácter en el color del fondo.
+        if (s.cursorRow in 0 until s.rows && s.cursorCol in 0 until cols) {
+            val i = s.cursorRow * cols + s.cursorCol
+            val x = s.cursorCol * cellW
+            val y = s.cursorRow * cellH
+            bgPaint.color = cursorColor
+            if (hasFocus()) {
+                canvas.drawRect(x, y, x + cellW, y + cellH, bgPaint)
+                val ch = s.char(i)
+                if (ch > ' '.code) {
+                    style(s.bg(i), s.attrs(i))
+                    canvas.drawText(String(Character.toChars(ch)), x, y + baseline, textPaint)
+                }
+            } else {
+                bgPaint.style = Paint.Style.STROKE
+                canvas.drawRect(x + 1, y + 1, x + cellW - 1, y + cellH - 1, bgPaint)
+                bgPaint.style = Paint.Style.FILL
+            }
+        }
+    }
+
+    private fun style(fg: Int, attrs: Int) {
+        textPaint.color = if (attrs and Snapshot.ATTR_DIM != 0) (fg and 0x00ffffff) or 0x99000000.toInt() else fg
+        textPaint.isFakeBoldText = attrs and Snapshot.ATTR_BOLD != 0
+        textPaint.textSkewX = if (attrs and Snapshot.ATTR_ITALIC != 0) -0.2f else 0f
+    }
+
+    private fun decorate(canvas: Canvas, attrs: Int, from: Int, to: Int, y: Float) {
+        if (attrs and Snapshot.ATTR_UNDERLINE != 0) {
+            val ly = y + cellH - 2
+            canvas.drawLine(from * cellW, ly, to * cellW, ly, textPaint)
+        }
+        if (attrs and Snapshot.ATTR_STRIKE != 0) {
+            val ly = y + cellH / 2
+            canvas.drawLine(from * cellW, ly, to * cellW, ly, textPaint)
+        }
+    }
+
+    // ───────────────────────────── Gestos ─────────────────────────────
+
+    private var scrollAcc = 0f
+    private var scaling = false
+
+    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent) = true
+
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            showKeyboard()
+            return true
+        }
+
+        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            if (scaling || abs(dx) > abs(dy) * 2) return false
+            // Arrastrar hacia abajo = ver lo anterior.
+            scrollAcc -= dy
+            val lines = (scrollAcc / cellH).toInt()
+            if (lines != 0) {
+                scrollAcc -= lines * cellH
+                callbacks.onScrollLines(lines)
+            }
+            return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            if (!scaling) callbacks.onLongPress()
+        }
+    })
+
+    private val scale = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            scaling = true
+            return true
+        }
+
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            val sp = (fontSp * detector.scaleFactor).coerceIn(7f, 28f)
+            if (abs(sp - fontSp) >= 0.5f) {
+                setFontSize(sp)
+                callbacks.onFontSize(sp)
+            }
+            return true
+        }
+
+        override fun onScaleEnd(detector: ScaleGestureDetector) {
+            scaling = false
+        }
+    })
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        scale.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) scrollAcc = 0f
+        gestures.onTouchEvent(event)
+        return true
+    }
+
+    fun showKeyboard() {
+        requestFocus()
+        context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    // ───────────────────────────── Teclado ─────────────────────────────
+
+    override fun onCheckIsTextEditor() = true
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        // Contraseña visible: el teclado no autocorrige ni retiene lo escrito en
+        // una "composición": cada letra llega enseguida, que es lo que quiere una terminal.
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
+        composing = ""
+        return object : BaseInputConnection(this, false) {
+            override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+                replaceComposing(text.toString())
+                composing = ""
+                return true
+            }
+
+            override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
+                // Algún teclado compone igualmente: lo compuesto ya está en la
+                // terminal y cada cambio se manda como diferencia.
+                replaceComposing(text.toString())
+                composing = text.toString()
+                return true
+            }
+
+            override fun finishComposingText(): Boolean {
+                composing = ""
+                return true
+            }
+
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                repeat(max(1, beforeLength)) { send(KeyEncoder.key(Key.BACKSPACE)) }
+                return true
+            }
+
+            override fun sendKeyEvent(event: KeyEvent): Boolean {
+                if (event.action == KeyEvent.ACTION_DOWN) onKeyDown(event.keyCode, event)
+                return true
+            }
+        }
+    }
+
+    private fun send(bytes: ByteArray) = callbacks.onInput(bytes)
+
+    /** Lo que el teclado está componiendo y ya se mandó. */
+    private var composing = ""
+
+    private fun replaceComposing(text: String) {
+        val common = composing.commonPrefixWith(text).length
+        repeat(composing.length - common) { send(KeyEncoder.key(Key.BACKSPACE)) }
+        sendText(text.substring(common))
+    }
+
+    private fun sendText(text: String) {
+        if (text.isEmpty()) return
+        send(KeyEncoder.text(text, callbacks.takeMods()))
+    }
+
+    /** Una tecla especial (también desde la fila de teclas extra). */
+    fun sendKey(k: Key, extra: Mods = Mods()) {
+        val m = callbacks.takeMods()
+        val mods = Mods(m.ctrl || extra.ctrl, m.alt || extra.alt, m.shift || extra.shift)
+        send(KeyEncoder.key(k, mods, snapshot?.cursorKeysApp == true))
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val mods = Mods(event.isCtrlPressed, event.isAltPressed, event.isShiftPressed)
+        val key = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> Key.UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> Key.DOWN
+            KeyEvent.KEYCODE_DPAD_LEFT -> Key.LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> Key.RIGHT
+            KeyEvent.KEYCODE_MOVE_HOME -> Key.HOME
+            KeyEvent.KEYCODE_MOVE_END -> Key.END
+            KeyEvent.KEYCODE_PAGE_UP -> Key.PAGE_UP
+            KeyEvent.KEYCODE_PAGE_DOWN -> Key.PAGE_DOWN
+            KeyEvent.KEYCODE_INSERT -> Key.INSERT
+            KeyEvent.KEYCODE_FORWARD_DEL -> Key.DELETE
+            KeyEvent.KEYCODE_ESCAPE -> Key.ESC
+            KeyEvent.KEYCODE_TAB -> Key.TAB
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> Key.ENTER
+            KeyEvent.KEYCODE_DEL -> Key.BACKSPACE
+            in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> Key.entries[Key.F1.ordinal + keyCode - KeyEvent.KEYCODE_F1]
+            KeyEvent.KEYCODE_BACK -> return super.onKeyDown(keyCode, event)
+            else -> null
+        }
+        if (key != null) {
+            sendKey(key, mods)
+            return true
+        }
+        // Teclado físico: el carácter sin Ctrl/Alt, y los modificadores aparte.
+        val ch = event.getUnicodeChar(event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK).inv())
+        if (ch != 0) {
+            val m = callbacks.takeMods()
+            send(KeyEncoder.text(String(Character.toChars(ch)), Mods(mods.ctrl || m.ctrl, mods.alt || m.alt)))
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+}

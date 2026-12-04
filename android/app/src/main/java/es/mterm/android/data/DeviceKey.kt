@@ -1,0 +1,89 @@
+package es.mterm.android.data
+
+import android.content.Context
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import es.mterm.android.core.Native
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * La clave SSH del dispositivo (ed25519). La privada se guarda en un fichero
+ * cifrado con AES-GCM; la clave AES vive en el Android Keystore y no sale de él.
+ */
+class DeviceKey(private val context: Context) {
+    private val file get() = File(context.filesDir, "device_key.enc")
+    @Volatile private var cached: String? = null
+
+    val exists: Boolean get() = file.exists()
+
+    /** La privada en OpenSSH; la genera la primera vez. */
+    @Synchronized
+    fun privatePem(): String {
+        cached?.let { return it }
+        val pem = if (file.exists()) decrypt(file.readBytes()) else generate()
+        cached = pem
+        return pem
+    }
+
+    fun publicLine(restricted: Boolean): String = Native.publicLine(privatePem(), null, restricted)
+
+    /** Sustituye la clave por una nueva (la antigua deja de servir en los servidores). */
+    @Synchronized
+    fun regenerate() {
+        cached = null
+        file.delete()
+        privatePem()
+    }
+
+    /** Importa una privada OpenSSH (con frase si la tiene). */
+    @Synchronized
+    fun import(pem: String, passphrase: String?) {
+        val plain = Native.normalizeKey(pem, passphrase)
+        file.writeBytes(encrypt(plain))
+        cached = plain
+    }
+
+    private fun generate(): String {
+        val pem = Native.generateKey("mterm-android@${Build.MODEL.replace(' ', '-')}")
+        file.writeBytes(encrypt(pem))
+        return pem
+    }
+
+    private fun secretKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    private fun encrypt(text: String): ByteArray {
+        val c = Cipher.getInstance(TRANSFORMATION)
+        c.init(Cipher.ENCRYPT_MODE, secretKey())
+        return c.iv + c.doFinal(text.toByteArray())
+    }
+
+    private fun decrypt(data: ByteArray): String {
+        val c = Cipher.getInstance(TRANSFORMATION)
+        c.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, data, 0, IV_LEN))
+        return String(c.doFinal(data, IV_LEN, data.size - IV_LEN))
+    }
+
+    private companion object {
+        const val ALIAS = "mterm-device-key"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IV_LEN = 12
+    }
+}

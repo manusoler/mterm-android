@@ -1,0 +1,376 @@
+package es.mterm.android.ui
+
+import android.util.Base64
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.Toast
+import es.mterm.android.MtermApp
+import es.mterm.android.session.Status
+import es.mterm.android.session.Target
+import es.mterm.android.session.TerminalSession
+import es.mterm.android.ui.KeyEncoder.Key
+import es.mterm.android.ui.KeyEncoder.Mods
+
+/** Modificadores de la fila de teclas extra: un toque = la siguiente tecla; pulsación larga = fijo. */
+private class StickyMods {
+    var ctrl by mutableStateOf(0) // 0 = no, 1 = una vez, 2 = fijo
+    var alt by mutableStateOf(0)
+
+    fun take(): Mods {
+        val m = Mods(ctrl = ctrl > 0, alt = alt > 0)
+        if (ctrl == 1) ctrl = 0
+        if (alt == 1) alt = 0
+        return m
+    }
+}
+
+@Composable
+fun TerminalScreen(nav: Nav, session: TerminalSession) {
+    val app = MtermApp.instance
+    val context = LocalContext.current
+    val status by session.status.collectAsState()
+    val layout by session.layout.collectAsState()
+    val agents by session.agents.collectAsState()
+    val title by session.title.collectAsState()
+    val fontSize by app.settings.fontSize.collectAsState()
+    val mods = remember { StickyMods() }
+    var showPalette by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showText by remember { mutableStateOf<String?>(null) }
+    var prompt by remember { mutableStateOf<PaletteEntry?>(null) }
+
+    val view = remember {
+        TerminalView(context, object : TerminalView.Callbacks {
+            override fun onGridSize(cols: Int, rows: Int) = session.resize(cols, rows)
+
+            override fun onInput(data: ByteArray) {
+                // Escribir con la vista en el historial: volver abajo, como en el PC.
+                if (!session.isShell && (session.snapshot()?.scrollOffset ?: 0) > 0) session.command("view.bottom")
+                session.input(data)
+            }
+
+            override fun onScrollLines(lines: Int) {
+                val snap = session.snapshot() ?: return
+                if (snap.altScreen) {
+                    // Pantalla alternativa (less, vim, htop…): el dedo manda flechas.
+                    val k = if (lines > 0) Key.UP else Key.DOWN
+                    repeat(kotlin.math.abs(lines)) { session.input(KeyEncoder.key(k, cursorKeysApp = snap.cursorKeysApp)) }
+                } else if (!session.isShell) {
+                    session.command("view.scroll $lines")
+                }
+            }
+
+            override fun onFontSize(sp: Float) = app.settings.setFontSize(sp)
+
+            override fun onLongPress() {
+                showMenu = true
+            }
+
+            override fun takeMods(): Mods = mods.take()
+        })
+    }
+
+    LaunchedEffect(fontSize) { view.setFontSize(fontSize) }
+    LaunchedEffect(session) {
+        session.screen.collect { view.setSnapshot(session.snapshot()) }
+    }
+    LaunchedEffect(session) {
+        session.messages.collect { m ->
+            when (m) {
+                is TerminalSession.Message.Notice -> Toast.makeText(context, m.text, Toast.LENGTH_SHORT).show()
+                TerminalSession.Message.Bell -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                is TerminalSession.Message.Clipboard -> runCatching {
+                    copyToClipboard(context, "mterm", String(Base64.decode(m.base64, Base64.DEFAULT)), "El programa copió al portapapeles")
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        view.post { view.showKeyboard() }
+        onDispose { }
+    }
+
+    fun paste() {
+        val text = clipboardText(context) ?: return
+        session.input(KeyEncoder.paste(text, session.snapshot()?.bracketedPaste == true))
+    }
+
+    Column(Modifier.fillMaxSize().background(MtermColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        // Barra superior: volver, título y pestañas.
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(MtermColors.surface)) {
+            IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+            val name = when (val t = session.target) {
+                is Target.Mterm -> t.session
+                Target.Shell -> "shell"
+            }
+            Column(Modifier.weight(1f)) {
+                Text("$name · ${session.server.label}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                title?.let { Text(it, color = MtermColors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            val waiting = agents.count { it.needsYou }
+            if (waiting > 0) {
+                TextButton(onClick = { session.command("agent.attention") }) { Text("⚠ $waiting", color = MtermColors.yellow) }
+            }
+            IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.MoreVert, "Comandos") }
+        }
+        layout?.let { l ->
+            if (!session.isShell) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    l.tabs.forEachIndexed { i, tab ->
+                        Chip(
+                            text = "${agentIcon(tab.agent).let { if (it.isEmpty()) "" else "$it " }}${i + 1} ${tab.title}".trim(),
+                            selected = tab.active,
+                            color = if (tab.agent != null) agentColor(tab.agent) else null,
+                            onClick = { session.command("tab.goto ${i + 1}") },
+                            onLongClick = {
+                                session.command("tab.goto ${i + 1}")
+                                prompt = PaletteEntry("Renombrar pestaña", "tab.rename", "Nombre")
+                            },
+                        )
+                    }
+                    IconButton(onClick = { session.command("tab.new") }) { Icon(Icons.Default.Add, "Nueva pestaña") }
+                    if (l.panes.size > 1) {
+                        Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
+                        l.panes.sortedWith(compareBy({ it.y }, { it.x })).forEachIndexed { i, p ->
+                            Chip("${i + 1}", selected = p.pane == l.focus, onClick = { session.command("pane.focus_id ${p.pane}") })
+                        }
+                    }
+                }
+            }
+        }
+        StatusBanner(status, onRetry = { session.retry() }, onBack = { nav.pop() })
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        }
+        ExtraKeys(mods, onKey = { view.sendKey(it) }, onText = { session.input(KeyEncoder.text(it, mods.take())) }, onPaste = ::paste)
+    }
+
+    if (showMenu) {
+        AlertDialog(
+            onDismissRequest = { showMenu = false },
+            title = { Text("Texto") },
+            text = {
+                Column {
+                    TextButton(onClick = { showMenu = false; paste() }) { Text("Pegar") }
+                    TextButton(onClick = { showMenu = false; copyToClipboard(context, "pantalla", session.screenText()) }) { Text("Copiar toda la pantalla") }
+                    TextButton(onClick = { showMenu = false; showText = session.screenText() }) { Text("Seleccionar texto…") }
+                }
+            },
+            confirmButton = {},
+        )
+    }
+    showText?.let { text ->
+        AlertDialog(
+            onDismissRequest = { showText = null },
+            title = { Text("Selecciona y copia") },
+            text = {
+                SelectionContainer(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showText = null }) { Text("Cerrar") } },
+        )
+    }
+    if (showPalette) {
+        Palette(
+            shell = session.isShell,
+            onPick = { e ->
+                showPalette = false
+                when {
+                    e.command == "paste" -> paste()
+                    e.command == "copy" -> copyToClipboard(context, "pantalla", session.screenText())
+                    e.command == "font+" -> app.settings.setFontSize(fontSize + 1)
+                    e.command == "font-" -> app.settings.setFontSize(fontSize - 1)
+                    e.argLabel != null -> prompt = e
+                    else -> session.command(e.command)
+                }
+            },
+            onDismiss = { showPalette = false },
+        )
+    }
+    prompt?.let { e ->
+        TextPrompt(e.label, e.argLabel ?: "", help = e.help, onDone = {
+            prompt = null
+            if (!session.command("${e.command} ${it.trim()}")) Toast.makeText(context, "No se entendió el comando", Toast.LENGTH_SHORT).show()
+        }, onCancel = { prompt = null })
+    }
+}
+
+@Composable
+private fun StatusBanner(status: Status, onRetry: () -> Unit, onBack: () -> Unit) {
+    val (text, color, action) = when (status) {
+        Status.Connected -> return
+        Status.Connecting -> Triple("Conectando…", MtermColors.muted, null)
+        is Status.Reconnecting -> Triple("Reconectando (${status.reason})…", MtermColors.yellow, "Ahora" to onRetry)
+        is Status.Ended -> Triple(status.reason, MtermColors.muted, "Volver" to onBack)
+        is Status.Failed -> Triple(
+            when (status.kind) {
+                "auth" -> "El servidor no acepta la clave del móvil"
+                "hostkey-changed" -> "¡La clave del servidor ha cambiado! (${status.message})"
+                "hostkey-unknown" -> "Servidor sin verificar: entra desde su ficha para aceptar la huella"
+                else -> status.message
+            },
+            MtermColors.red,
+            "Reintentar" to onRetry,
+        )
+    }
+    Row(Modifier.fillMaxWidth().background(color.copy(alpha = 0.18f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = color, modifier = Modifier.weight(1f), fontSize = 13.sp)
+        action?.let { (label, f) -> TextButton(onClick = f) { Text(label) } }
+    }
+}
+
+@Composable
+private fun Chip(text: String, selected: Boolean, color: Color? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+    Box(
+        Modifier.padding(horizontal = 2.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) MtermColors.accent.copy(alpha = 0.25f) else MtermColors.surface)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    ) {
+        Text(text, fontSize = 13.sp, color = color ?: if (selected) MtermColors.fg else MtermColors.muted, maxLines = 1)
+    }
+}
+
+// ───────────────────────────── Teclas extra ─────────────────────────────
+
+@Composable
+private fun ExtraKeys(mods: StickyMods, onKey: (Key) -> Unit, onText: (String) -> Unit, onPaste: () -> Unit) {
+    @Composable
+    fun K(label: String, active: Int = 0, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+        Box(
+            Modifier.padding(2.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(
+                    when (active) {
+                        2 -> MtermColors.accent
+                        1 -> MtermColors.accent.copy(alpha = 0.45f)
+                        else -> MtermColors.surface
+                    }
+                )
+                .combinedClickable(onClick = onClick, onLongClick = onLong)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = if (active == 2) MtermColors.bg else MtermColors.fg)
+        }
+    }
+    Column(Modifier.fillMaxWidth().background(MtermColors.bg)) {
+        HorizontalDivider(color = MtermColors.surface)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(2.dp)) {
+            K("Esc") { onKey(Key.ESC) }
+            K("Ctrl", mods.ctrl, onLong = { mods.ctrl = if (mods.ctrl == 2) 0 else 2 }) { mods.ctrl = if (mods.ctrl == 0) 1 else 0 }
+            K("Alt", mods.alt, onLong = { mods.alt = if (mods.alt == 2) 0 else 2 }) { mods.alt = if (mods.alt == 0) 1 else 0 }
+            K("Tab") { onKey(Key.TAB) }
+            K("←") { onKey(Key.LEFT) }
+            K("↓") { onKey(Key.DOWN) }
+            K("↑") { onKey(Key.UP) }
+            K("→") { onKey(Key.RIGHT) }
+            for (c in listOf("|", "~", "/", "-", "_", "*", "&", ";", "$", "'", "\"", "`", "<", ">", "{", "}", "[", "]")) K(c) { onText(c) }
+            K("Inicio") { onKey(Key.HOME) }
+            K("Fin") { onKey(Key.END) }
+            K("RePág") { onKey(Key.PAGE_UP) }
+            K("AvPág") { onKey(Key.PAGE_DOWN) }
+            K("Supr") { onKey(Key.DELETE) }
+            K("Pegar") { onPaste() }
+            for ((i, f) in listOf(Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12).withIndex()) K("F${i + 1}") { onKey(f) }
+        }
+    }
+}
+
+// ───────────────────────────── Paleta ─────────────────────────────
+
+/** Una entrada de la paleta. Con `argLabel`, pide un argumento antes de ejecutar. */
+private data class PaletteEntry(val label: String, val command: String, val argLabel: String? = null, val help: String? = null, val mtermOnly: Boolean = true)
+
+private val PALETTE = listOf(
+    PaletteEntry("Pegar", "paste", mtermOnly = false),
+    PaletteEntry("Copiar toda la pantalla", "copy", mtermOnly = false),
+    PaletteEntry("Letra más grande", "font+", mtermOnly = false),
+    PaletteEntry("Letra más pequeña", "font-", mtermOnly = false),
+    PaletteEntry("Agente que te necesita", "agent.attention"),
+    PaletteEntry("Lanzar agente…", "agent.launch", "Perfil y petición", "Por ejemplo: claude arregla los tests\nCon --worktree=nombre, en un worktree aparte."),
+    PaletteEntry("Nueva pestaña", "tab.new"),
+    PaletteEntry("Pestaña siguiente", "tab.next"),
+    PaletteEntry("Pestaña anterior", "tab.prev"),
+    PaletteEntry("Renombrar pestaña…", "tab.rename", "Nombre"),
+    PaletteEntry("Cerrar pestaña", "tab.close"),
+    PaletteEntry("Dividir a la derecha", "pane.split_right"),
+    PaletteEntry("Dividir hacia abajo", "pane.split_down"),
+    PaletteEntry("Zoom del pane", "pane.zoom"),
+    PaletteEntry("Mover el pane a una pestaña nueva", "pane.break"),
+    PaletteEntry("Cerrar pane", "pane.close"),
+    PaletteEntry("Buscar en el historial…", "view.search", "Texto"),
+    PaletteEntry("Buscar siguiente", "view.search_next"),
+    PaletteEntry("Ir abajo del historial", "view.bottom"),
+)
+
+@Composable
+private fun Palette(shell: Boolean, onPick: (PaletteEntry) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Comandos") },
+        text = {
+            LazyColumn {
+                items(PALETTE.filter { !shell || !it.mtermOnly }) { e ->
+                    TextButton(onClick = { onPick(e) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(e.label, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+    )
+}
