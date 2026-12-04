@@ -3,7 +3,7 @@
 //! `mterm proxy` con un daemon de mentira y a `shell` con eco. Cubre lo que la
 //! app hace contra un servidor: huella, autenticación, canales, protocolo y réplica.
 
-use mterm_mobile_core::protocol::{ClientMsg, Frame, Layout, Line, PaneRect, ServerMsg, SessionInfo, TabInfo, PROTOCOL_VERSION};
+use mterm_mobile_core::protocol::{AgentInfo, AgentState, ClientMsg, Frame, Layout, Line, PaneRect, ServerMsg, SessionInfo, TabInfo, PROTOCOL_VERSION};
 use mterm_mobile_core::ssh::{Auth, ConnectError, HostKeyPolicy, HostKeyProblem, Remote, Server};
 use mterm_mobile_core::{daemon, keys, shell, Update};
 use russh::keys::{PrivateKey, PublicKey};
@@ -55,7 +55,7 @@ impl server::Handler for TestServer {
         self.commands.lock().unwrap().push(cmd.clone());
         let Some(ch) = self.channels.lock().unwrap().remove(&id) else { return Ok(()) };
         if cmd.ends_with("mterm proxy") {
-            tokio::spawn(fake_daemon(ch));
+            tokio::spawn(fake_daemon(ch, self.commands.clone()));
         } else {
             tokio::spawn(async move {
                 if cmd.contains("--version") {
@@ -116,10 +116,24 @@ fn frame(text: &str) -> ServerMsg {
 }
 
 /// Lo justo de mtermd: sesiones, y una sesión que repite lo que se teclea.
-async fn fake_daemon(ch: Channel<Msg>) {
+async fn fake_daemon(ch: Channel<Msg>, log: Arc<Mutex<Vec<String>>>) {
     let (r, mut w) = tokio::io::split(ch.into_stream());
     let mut r = BufReader::new(r);
     match protocol::io::read::<ClientMsg, _>(&mut r).await {
+        Ok(Some(ClientMsg::Features)) => {
+            let list = vec!["single-pane".to_string(), "watch-agents".to_string()];
+            let _ = protocol::io::write(&mut w, &ServerMsg::Features(list)).await;
+        }
+        Ok(Some(ClientMsg::WatchAgents)) => {
+            let _ = protocol::io::write(&mut w, &ServerMsg::Agents(vec![])).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let a = AgentInfo {
+                pane: 7, session: "trabajo".into(), profile: "claude".into(), state: AgentState::NeedsInput,
+                since_ms: 0, started_ms: 0, detail: None, cwd: "/".into(), project: "/".into(),
+                worktree: None, branch: None, turns: 0, work_ms: 0, transcripts: vec![],
+            };
+            let _ = protocol::io::write(&mut w, &ServerMsg::Agents(vec![a])).await;
+        }
         Ok(Some(ClientMsg::ListSessions)) => {
             let s = SessionInfo { name: "trabajo".into(), clients: 1, tabs: 2, panes: 3 };
             let _ = protocol::io::write(&mut w, &ServerMsg::Sessions(vec![s])).await;
@@ -135,6 +149,7 @@ async fn fake_daemon(ch: Channel<Msg>) {
                     ClientMsg::Input { data, .. } => {
                         let _ = protocol::io::write(&mut w, &frame(&format!("$ {}", String::from_utf8_lossy(&data).trim()))).await;
                     }
+                    ClientMsg::SinglePane(on) => log.lock().unwrap().push(format!("single-pane {on}")),
                     ClientMsg::Detach => break,
                     _ => {}
                 }
@@ -206,7 +221,7 @@ async fn ssh_huella_daemon_y_shell() {
 
     // Attach: pantalla inicial, teclas, y la pantalla responde.
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let a = daemon::attach(remote.proxy().await.unwrap(), "trabajo", 20, 1, tx).await.unwrap();
+    let a = daemon::attach(remote.proxy().await.unwrap(), "trabajo", 20, 1, true, tx).await.unwrap();
     assert_eq!(a.host, "servidor-de-prueba");
     next_screen(&mut rx).await;
     a.input(b"ls\r".to_vec());
@@ -214,6 +229,18 @@ async fn ssh_huella_daemon_y_shell() {
     assert_eq!(a.view.lock().unwrap().panes[&1].text(), "$ ls");
     assert_eq!(a.view.lock().unwrap().layout.tabs[0].title, "uno");
     a.detach();
+    assert!(commands.lock().unwrap().iter().any(|c| c == "single-pane true"));
+
+    // Capacidades y agentes en directo.
+    let features = daemon::features(remote.proxy().await.unwrap()).await.unwrap();
+    assert_eq!(features, ["single-pane", "watch-agents"]);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let stream = remote.proxy().await.unwrap();
+    tokio::spawn(async move { daemon::watch_agents(stream, tx).await });
+    assert!(rx.recv().await.unwrap().is_empty());
+    let list = rx.recv().await.unwrap();
+    assert_eq!((list[0].pane, list[0].state), (7, AgentState::NeedsInput));
+    assert!(rx.recv().await.is_none(), "se cierra con la conexión");
 
     // Shell normal: el eco pasa por la emulación VT del móvil.
     let (tx, mut rx) = mpsc::unbounded_channel();

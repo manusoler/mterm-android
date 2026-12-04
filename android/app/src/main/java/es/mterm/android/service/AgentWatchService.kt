@@ -22,7 +22,9 @@ import es.mterm.android.session.Target
 import es.mterm.android.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -33,8 +35,9 @@ import kotlinx.coroutines.launch
  * notificación cuando uno pasa a necesitarte (o termina con error).
  *
  * Servicio en primer plano: Android mata pronto las conexiones de una app en
- * segundo plano. Consulta `ListAgents` cada pocos segundos por la conexión SSH
- * ya abierta (un canal nuevo cada vez: barato).
+ * segundo plano. Con un daemon que sabe (`watch-agents`, ADR 0019 de mterm)
+ * recibe cada cambio al momento por un canal abierto; con uno anterior,
+ * consulta `ListAgents` cada pocos segundos por la conexión SSH ya abierta.
  */
 class AgentWatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -62,24 +65,54 @@ class AgentWatchService : Service() {
         return START_STICKY
     }
 
+    /** Un vigilante por servidor; se añaden y quitan según cambia la lista. */
     private suspend fun loop() {
         val app = MtermApp.instance
+        val jobs = HashMap<String, Job>()
         while (scope.isActive) {
-            val watched = app.servers.servers.value.filter { it.notify }
+            val watched = app.servers.servers.value.filter { it.notify }.associateBy { it.id }
             if (watched.isEmpty()) {
+                jobs.values.forEach { it.cancel() }
                 stopSelf()
                 return
             }
-            for (server in watched) {
-                try {
-                    val agents = Agent.listFromJson(app.connections.get(server).listAgents())
-                    check(server, agents)
-                } catch (e: MtermException) {
-                    // Sin red o servidor caído: se reintenta en la próxima vuelta con una conexión nueva.
-                    app.connections.drop(server.id)
-                }
+            jobs.keys.filter { it !in watched }.forEach { jobs.remove(it)?.cancel() }
+            for ((id, server) in watched) {
+                if (jobs[id]?.isActive != true) jobs[id] = scope.launch { watch(server) }
             }
-            delay(app.settings.watchInterval * 1000L)
+            delay(5_000)
+        }
+    }
+
+    private suspend fun watch(server: Server) {
+        val app = MtermApp.instance
+        var failures = 0
+        while (currentCoroutineContext().isActive) {
+            try {
+                val remote = app.connections.get(server)
+                try {
+                    remote.watchAgents().use { w ->
+                        failures = 0
+                        while (currentCoroutineContext().isActive) {
+                            w.poll(POLL_MS)?.let { synchronized(last) { check(server, Agent.listFromJson(it)) } }
+                        }
+                    }
+                } catch (e: MtermException) {
+                    if (e.kind != "unsupported") throw e
+                    // Daemon anterior a `watch-agents`: preguntar de vez en cuando.
+                    while (currentCoroutineContext().isActive) {
+                        val agents = Agent.listFromJson(remote.listAgents())
+                        synchronized(last) { check(server, agents) }
+                        failures = 0
+                        delay(app.settings.watchInterval * 1000L)
+                    }
+                }
+            } catch (e: MtermException) {
+                // Sin red o servidor caído: conexión nueva tras una espera creciente.
+                app.connections.drop(server.id)
+                failures++
+                delay(minOf(60_000L, 2_000L shl minOf(failures, 5)))
+            }
         }
     }
 
@@ -143,6 +176,7 @@ class AgentWatchService : Service() {
         private const val CHANNEL_SERVICE = "watch"
         private const val ONGOING_ID = 1
         private const val ALERT_ID = 2
+        private const val POLL_MS = 5_000
 
         /** Arranca o para el servicio según haya servidores con avisos. */
         fun sync(context: Context) {

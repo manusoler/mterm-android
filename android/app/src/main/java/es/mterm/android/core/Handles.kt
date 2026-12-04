@@ -37,9 +37,20 @@ class Remote(h: Long) : Handle(h) {
     fun listAgents(): String = with { Native.remoteListAgents(it) }
     fun installKey(line: String) = with { Native.remoteInstallKey(it, line) }
     fun exec(command: String): String = with { Native.remoteExec(it, command) }
+    /** Capacidades del daemon, en JSON (`["single-pane", "watch-agents"]`). */
+    fun features(): String = with { Native.remoteFeatures(it) }
+    /** Agentes en directo; lanza `unsupported` si el daemon no sabe. */
+    fun watchAgents() = AgentWatch(with { Native.watchAgents(it) })
     fun attach(session: String, cols: Int, rows: Int) = Conn(with { Native.attach(it, session, cols, rows) })
     fun openShell(cols: Int, rows: Int) = Conn(with { Native.openShell(it, cols, rows) })
     override fun free(h: Long) = Native.remoteClose(h)
+}
+
+/** Lista de agentes en cada cambio (`Remote.watchAgents`). */
+class AgentWatch(h: Long) : Handle(h) {
+    /** La próxima lista (JSON), `null` si no llega en el plazo; lanza si se cortó. */
+    fun poll(timeoutMs: Int): String? = with { Native.watchPoll(it, timeoutMs) }
+    override fun free(h: Long) = Native.watchClose(h)
 }
 
 /** Una sesión de mterm conectada, o un shell. */

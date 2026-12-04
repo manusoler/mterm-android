@@ -27,6 +27,10 @@ object Native {
     @JvmStatic external fun remoteExec(h: Long, command: String): String
     @JvmStatic external fun remoteIsClosed(h: Long): Boolean
     @JvmStatic external fun remoteClose(h: Long)
+    @JvmStatic external fun remoteFeatures(h: Long): String
+    @JvmStatic external fun watchAgents(h: Long): Long
+    @JvmStatic external fun watchPoll(h: Long, timeoutMs: Int): String?
+    @JvmStatic external fun watchClose(h: Long)
     @JvmStatic external fun attach(h: Long, session: String, cols: Int, rows: Int): Long
     @JvmStatic external fun openShell(h: Long, cols: Int, rows: Int): Long
 
@@ -45,7 +49,7 @@ object Native {
     @JvmStatic external fun preview(data: ByteArray, cols: Int, rows: Int): IntArray
 }
 
-/** Error del núcleo. [kind]: `hostkey-unknown`, `hostkey-changed`, `auth` o `error`. */
+/** Error del núcleo. [kind]: `hostkey-unknown`, `hostkey-changed`, `auth`, `unsupported` o `error`. */
 class MtermException(raw: String) : Exception(raw.substringAfter('\n')) {
     val kind: String = raw.substringBefore('\n')
 }

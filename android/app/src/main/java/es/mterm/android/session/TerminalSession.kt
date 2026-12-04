@@ -65,6 +65,10 @@ class TerminalSession(
     val status: StateFlow<Status> = _status
     private val _layout = MutableStateFlow<Layout?>(null)
     val layout: StateFlow<Layout?> = _layout
+    /** El daemon enseña un pane por pestaña (ADR 0019 de mterm): los demás no
+     *  llegan en el layout y se cambia de uno a otro por dirección. */
+    private val _singlePane = MutableStateFlow(false)
+    val singlePane: StateFlow<Boolean> = _singlePane
     private val _agents = MutableStateFlow<List<Agent>>(emptyList())
     val agents: StateFlow<List<Agent>> = _agents
     private val _title = MutableStateFlow<String?>(null)
@@ -164,6 +168,9 @@ class TerminalSession(
                     Target.Shell -> remote.openShell(cols, rows)
                 }
                 conn = c
+                // Ya preguntadas al conectar (el núcleo las guarda): no va a la red.
+                _singlePane.value = target is Target.Mterm &&
+                    runCatching { JSONArray(remote.features()).let { a -> (0 until a.length()).any { a.getString(it) == "single-pane" } } }.getOrDefault(false)
                 everConnected = true
                 attempt = 0
                 _status.value = Status.Connected

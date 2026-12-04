@@ -73,7 +73,7 @@ async fn main() -> Result<()> {
         ("attach", rest) => {
             let session = rest.first().map(String::as_str).unwrap_or("default");
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let a = daemon::attach(remote.proxy().await?, session, 80, 24, tx).await?;
+            let a = daemon::attach(remote.proxy().await?, session, 80, 24, false, tx).await?;
             println!("conectado a «{}» en {}", a.session, a.host);
             settle(&mut rx).await;
             {

@@ -1,7 +1,7 @@
 //! La lógica del puente, sin JNI: se puede probar en el PC.
 
 use mterm_mobile_core::daemon::{self, Attached};
-use mterm_mobile_core::protocol::{Command, PaneId};
+use mterm_mobile_core::protocol::{self, Command, Dir, PaneId};
 use mterm_mobile_core::screen::{Snapshot, Theme};
 use mterm_mobile_core::shell::{self, Shell, SHELL_PANE};
 use mterm_mobile_core::ssh::{Auth, ConnectError, HostKeyPolicy, HostKeyProblem, Remote, Server};
@@ -67,7 +67,8 @@ pub fn install_command(line: &str) -> String {
 
 // ───────────────────────────── Servidores ─────────────────────────────
 
-pub struct RemoteH(pub Remote);
+/// Una conexión SSH y, cuando se han preguntado, las capacidades de su daemon.
+pub struct RemoteH(pub Remote, OnceLock<Vec<String>>);
 
 pub struct ConnectArgs<'a> {
     pub host: &'a str,
@@ -87,7 +88,7 @@ pub fn connect(a: ConnectArgs) -> Res<RemoteH> {
     };
     let server = Server { host: a.host.trim().to_string(), port: a.port, user: a.user.trim().to_string() };
     let policy = HostKeyPolicy { known_hosts: a.known_hosts.into(), accept: a.accept.map(str::to_string) };
-    rt().block_on(Remote::connect(&server, auth, policy)).map(RemoteH).map_err(|e| match e {
+    rt().block_on(Remote::connect(&server, auth, policy)).map(|r| RemoteH(r, OnceLock::new())).map_err(|e| match e {
         ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint }) => Failure { kind: "hostkey-unknown", detail: fingerprint },
         ConnectError::HostKey(HostKeyProblem::Changed { fingerprint }) => Failure { kind: "hostkey-changed", detail: fingerprint },
         ConnectError::AuthRejected => Failure { kind: "auth", detail: "el servidor rechazó la autenticación".into() },
@@ -132,9 +133,37 @@ impl RemoteH {
         rt().block_on(self.0.close());
     }
 
+    /// Capacidades del daemon (`single-pane`, `watch-agents`…), preguntadas una
+    /// vez por conexión. Vacío con un daemon anterior a ellas.
+    pub fn features(&self) -> Res<Vec<String>> {
+        if let Some(f) = self.1.get() {
+            return Ok(f.clone());
+        }
+        let f = rt().block_on(async { daemon::features(self.0.proxy().await?).await })?;
+        Ok(self.1.get_or_init(|| f).clone())
+    }
+
+    fn has(&self, feature: &str) -> Res<bool> {
+        Ok(self.features()?.iter().any(|f| f == feature))
+    }
+
+    /// Agentes en directo. Error `unsupported` si el daemon no sabe: entonces
+    /// toca preguntar con `list_agents` de vez en cuando.
+    pub fn watch_agents(&self) -> Res<WatchH> {
+        if !self.has(protocol::FEATURE_WATCH_AGENTS)? {
+            return Err(Failure { kind: "unsupported", detail: "el daemon no avisa de los cambios en los agentes".into() });
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        let stream = rt().block_on(self.0.proxy())?;
+        let task = rt().spawn(async move { daemon::watch_agents(stream, tx).await });
+        Ok(WatchH { rx: Mutex::new(rx), task })
+    }
+
     pub fn attach(&self, session: &str, cols: u16, rows: u16) -> Res<ConnH> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let a = rt().block_on(async { daemon::attach(self.0.proxy().await?, session, cols, rows, tx).await })?;
+        // En un móvil no caben splits: un pane por pestaña, si el daemon sabe.
+        let single = self.has(protocol::FEATURE_SINGLE_PANE)?;
+        let a = rt().block_on(async { daemon::attach(self.0.proxy().await?, session, cols, rows, single, tx).await })?;
         Ok(ConnH::new(Kind::Mterm(a), rx))
     }
 
@@ -168,6 +197,34 @@ pub fn agents_json(list: &[mterm_mobile_core::protocol::AgentInfo]) -> Value {
             })
             .collect(),
     )
+}
+
+/// Observador de agentes (`RemoteH::watch_agents`).
+pub struct WatchH {
+    rx: Mutex<mpsc::UnboundedReceiver<Vec<mterm_mobile_core::protocol::AgentInfo>>>,
+    task: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+impl WatchH {
+    /// Espera hasta `timeout` a la próxima lista (la última si llegaron varias),
+    /// en el mismo JSON que `list_agents`. `Ok(None)`: nada nuevo. Error: la
+    /// conexión se cortó.
+    pub fn poll(&self, timeout: Duration) -> Res<Option<String>> {
+        let mut rx = self.rx.lock().unwrap();
+        let mut last = match rt().block_on(async { tokio::time::timeout(timeout, rx.recv()).await }) {
+            Err(_) => return Ok(None),
+            Ok(None) => return Err(Failure::other("se cortó la conexión con el daemon")),
+            Ok(Some(list)) => list,
+        };
+        while let Ok(list) = rx.try_recv() {
+            last = list;
+        }
+        Ok(Some(agents_json(&last).to_string()))
+    }
+
+    pub fn close(&self) {
+        self.task.abort();
+    }
 }
 
 // ───────────────────────────── Conexiones ─────────────────────────────
@@ -287,6 +344,14 @@ pub fn parse_command(text: &str) -> Option<Command> {
     let arg = arg.trim();
     match head {
         "pane.focus_id" => arg.parse().ok().map(Command::FocusPane),
+        "pane.focus" => match arg {
+            "left" => Some(Dir::Left),
+            "right" => Some(Dir::Right),
+            "up" => Some(Dir::Up),
+            "down" => Some(Dir::Down),
+            _ => None,
+        }
+        .map(Command::Focus),
         "view.scroll" => arg.parse().ok().map(Command::Scroll),
         "view.scroll_page" => arg.parse().ok().map(Command::ScrollPage),
         "view.bottom" => Some(Command::ScrollToBottom),
@@ -351,6 +416,8 @@ mod tests {
     #[test]
     fn comandos() {
         assert_eq!(parse_command("pane.focus_id 3"), Some(Command::FocusPane(3)));
+        assert_eq!(parse_command("pane.focus right"), Some(Command::Focus(Dir::Right)));
+        assert_eq!(parse_command("pane.focus norte"), None);
         assert_eq!(parse_command("view.scroll -5"), Some(Command::Scroll(-5)));
         assert_eq!(parse_command("tab.new"), Some(Command::NewTab));
         assert_eq!(parse_command("tab.goto 2"), Some(Command::GotoTab(1)));

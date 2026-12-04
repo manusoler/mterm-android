@@ -118,10 +118,54 @@ pub async fn list_agents<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result
     }
 }
 
+/// Capacidades del daemon (`protocol::FEATURES`). Un daemon anterior a ellas
+/// rechaza el mensaje: lista vacía.
+pub async fn features<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Vec<String>> {
+    let (r, mut w) = tokio::io::split(stream);
+    let mut r = BufReader::new(r);
+    use tokio::io::AsyncWriteExt;
+    protocol::io::write(&mut w, &ClientMsg::Features).await?;
+    w.flush().await?;
+    match protocol::io::read::<ServerMsg, _>(&mut r).await {
+        Ok(Some(ServerMsg::Features(list))) => Ok(list),
+        Ok(Some(ServerMsg::Rejected { .. })) => Ok(Vec::new()),
+        Ok(Some(other)) => bail!("respuesta inesperada del daemon: {other:?}"),
+        Ok(None) | Err(_) => bail!(
+            "no contestó ningún daemon de mterm: ¿está instalado en el servidor y es una versión que habla el protocolo {PROTOCOL_VERSION}?"
+        ),
+    }
+}
+
+/// Recibe la lista de agentes al conectar y en cada cambio (`watch-agents`),
+/// hasta que la conexión se cierre o nadie escuche. Lo que llega va por `out`;
+/// al terminar se cierra el canal.
+pub async fn watch_agents<S>(stream: S, out: mpsc::UnboundedSender<Vec<AgentInfo>>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (r, mut w) = tokio::io::split(stream);
+    let mut r = BufReader::new(r);
+    let mut msg = handshake(&mut r, &mut w, &ClientMsg::WatchAgents).await?;
+    loop {
+        if let ServerMsg::Agents(list) = msg
+            && out.send(list).is_err()
+        {
+            return Ok(());
+        }
+        msg = match protocol::io::read::<ServerMsg, _>(&mut r).await? {
+            Some(m) => m,
+            None => return Ok(()),
+        };
+    }
+}
+
 /// Se conecta a la sesión `session` (el daemon la crea si no existe) con el
 /// tamaño de la pantalla del móvil, en celdas. Lanza las tareas de lectura y
 /// escritura; lo que vaya pasando llega por `updates`.
-pub async fn attach<S>(stream: S, session: &str, cols: u16, rows: u16, updates: mpsc::UnboundedSender<Update>) -> Result<Attached>
+///
+/// `single_pane`: pedir al daemon un pane por pestaña mientras el móvil mande
+/// en el tamaño (solo si el daemon tiene `single-pane`).
+pub async fn attach<S>(stream: S, session: &str, cols: u16, rows: u16, single_pane: bool, updates: mpsc::UnboundedSender<Update>) -> Result<Attached>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -134,6 +178,9 @@ where
     };
 
     let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
+    if single_pane {
+        let _ = tx.send(ClientMsg::SinglePane(true));
+    }
     tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
         while let Some(msg) = rx.recv().await {
@@ -246,7 +293,7 @@ mod tests {
         });
 
         let (utx, mut urx) = mpsc::unbounded_channel();
-        let a = attach(client, "trabajo", 40, 10, utx).await.unwrap();
+        let a = attach(client, "trabajo", 40, 10, false, utx).await.unwrap();
         assert_eq!((a.host.as_str(), a.session.as_str()), ("servidor", "trabajo"));
         assert_eq!(urx.recv().await, Some(Update::Screen { pane: 1, rows: vec![0] }));
         assert_eq!(a.view.lock().unwrap().panes[&1].text(), "$ hola");

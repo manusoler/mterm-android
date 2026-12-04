@@ -5,7 +5,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::bridge::{self, ConnH, ConnectArgs, Failure, RemoteH, Res};
+use crate::bridge::{self, ConnH, ConnectArgs, Failure, RemoteH, Res, WatchH};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jint, jintArray, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
@@ -209,6 +209,42 @@ pub extern "system" fn Java_es_mterm_android_core_Native_attach(mut env: JNIEnv,
     let session = string(&mut env, &session).unwrap_or_else(|| "default".into());
     let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.attach(&session, cols.max(1) as u16, rows.max(1) as u16));
     ret(&mut env, r, |_, c| into_handle(c))
+}
+
+/// Capacidades del daemon, en JSON (`["single-pane", …]`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_remoteFeatures(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.features()).map(|f| serde_json::Value::from(f).to_string());
+    ret_str(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_watchAgents(mut env: JNIEnv, _: JClass, h: jlong) -> jlong {
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.watch_agents());
+    ret(&mut env, r, |_, w| into_handle(w))
+}
+
+/// La próxima lista de agentes (JSON), `null` si no llegó ninguna en el plazo;
+/// lanza si se cortó.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_watchPoll(mut env: JNIEnv, _: JClass, h: jlong, timeout_ms: jint) -> jstring {
+    let timeout = std::time::Duration::from_millis(timeout_ms.max(0) as u64);
+    match get::<WatchH>(h).ok_or_else(closed).and_then(|w| w.poll(timeout)) {
+        Ok(Some(json)) => jstr(&mut env, &json),
+        Ok(None) => std::ptr::null_mut(),
+        Err(f) => {
+            throw(&mut env, f);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_watchClose(_env: JNIEnv, _: JClass, h: jlong) {
+    if let Some(w) = get::<WatchH>(h) {
+        w.close();
+    }
+    free::<WatchH>(h);
 }
 
 #[unsafe(no_mangle)]

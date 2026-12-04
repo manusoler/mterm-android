@@ -81,6 +81,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     val context = LocalContext.current
     val status by session.status.collectAsState()
     val layout by session.layout.collectAsState()
+    val singlePane by session.singlePane.collectAsState()
     val agents by session.agents.collectAsState()
     val title by session.title.collectAsState()
     val fontSize by app.settings.fontSize.collectAsState()
@@ -180,7 +181,13 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                         )
                     }
                     IconButton(onClick = { session.command("tab.new") }) { Icon(Icons.Default.Add, "Nueva pestaña") }
-                    if (l.panes.size > 1) {
+                    if (singlePane) {
+                        // Solo llega el pane enfocado: moverse por los splits por dirección.
+                        Text("pane:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
+                        for ((arrow, dir) in listOf("←" to "left", "↓" to "down", "↑" to "up", "→" to "right")) {
+                            Chip(arrow, selected = false, onClick = { session.command("pane.focus $dir") })
+                        }
+                    } else if (l.panes.size > 1) {
                         Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
                         l.panes.sortedWith(compareBy({ it.y }, { it.x })).forEachIndexed { i, p ->
                             Chip("${i + 1}", selected = p.pane == l.focus, onClick = { session.command("pane.focus_id ${p.pane}") })
