@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,18 +102,20 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     // Líneas que la vista está por encima del final (mirando el historial).
     var scrolledBack by remember { mutableIntStateOf(0) }
 
+    // Los callbacks se crean antes que la vista: leen su foto a través de esto.
+    val shown = remember { arrayOfNulls<TerminalView>(1) }
     val view = remember {
         TerminalView(context, object : TerminalView.Callbacks {
             override fun onGridSize(cols: Int, rows: Int) = session.resize(cols, rows)
 
             override fun onInput(data: ByteArray) {
                 // Escribir con la vista en el historial: volver abajo, como en el PC.
-                if (!session.isShell && (session.snapshot()?.scrollOffset ?: 0) > 0) session.command("view.bottom")
+                if (!session.isShell && (shown[0]?.snapshot?.scrollOffset ?: 0) > 0) session.command("view.bottom")
                 session.input(data)
             }
 
             override fun onScrollLines(lines: Int) {
-                val snap = session.snapshot() ?: return
+                val snap = shown[0]?.snapshot ?: return
                 if (snap.altScreen) {
                     // Pantalla alternativa (less, vim, htop…): el dedo manda flechas.
                     val k = if (lines > 0) Key.UP else Key.DOWN
@@ -129,12 +132,16 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             }
 
             override fun takeMods(): Mods = mods.take()
-        })
+        }).also { shown[0] = it }
     }
 
     LaunchedEffect(fontSize) { view.setFontSize(fontSize) }
     LaunchedEffect(session) {
         session.screen.collect {
+            // Una foto como mucho por fotograma: con mucha salida llegan cientos de
+            // frames por segundo y cada foto es una copia entera por JNI. Mientras se
+            // espera, el StateFlow se queda solo con el último.
+            withFrameNanos { }
             val snap = session.snapshot()
             view.setSnapshot(snap)
             scrolledBack = snap?.scrollOffset ?: 0
@@ -158,7 +165,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
 
     fun paste() {
         val text = clipboardText(context) ?: return
-        session.input(KeyEncoder.paste(text, session.snapshot()?.bracketedPaste == true))
+        session.input(KeyEncoder.paste(text, view.snapshot?.bracketedPaste == true))
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(MtermColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {

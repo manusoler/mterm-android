@@ -52,7 +52,9 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     private var cellH = 1f
     private var baseline = 0f
     private var fontSp = 13f
-    private var snapshot: Snapshot? = null
+    /** La foto que se está pintando (también para leer los modos sin pedir otra). */
+    var snapshot: Snapshot? = null
+        private set
     var defaultBg: Int = 0xff1e1e2e.toInt()
     var cursorColor: Int = 0xffd8d8d8.toInt()
 
