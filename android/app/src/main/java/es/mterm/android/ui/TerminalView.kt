@@ -47,6 +47,8 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     }
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
+    private val glyph = CharArray(2)
+    private val glyphWidth = HashMap<Int, Float>()
     private val bgPaint = Paint()
     private var cellW = 1f
     /** Margen a izquierda y derecha: el primer carácter no toca el borde (ni las esquinas curvas). */
@@ -74,6 +76,7 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         val fm = textPaint.fontMetrics
         cellH = (fm.descent - fm.ascent).let { kotlin.math.ceil(it) }
         baseline = -fm.ascent
+        glyphWidth.clear()
         reportSize(width, height)
         invalidate()
     }
@@ -158,12 +161,14 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
                     decorate(canvas, attrs, c, e, y)
                     c = e
                 } else {
-                    val text = String(Character.toChars(ch))
+                    val n = Character.toChars(ch, glyph, 0)
                     val wide = attrs and Snapshot.ATTR_WIDE != 0
                     val span = if (wide) 2 else 1
                     // Centrado en su hueco: los glifos de respaldo no miden lo mismo que la monoespaciada.
-                    val w = textPaint.measureText(text)
-                    canvas.drawText(text, c * cellW + (span * cellW - w) / 2, y + baseline, textPaint)
+                    // El ancho se guarda por carácter (y negrita): medir cada celda en cada fotograma cuesta.
+                    val key = (ch shl 1) or (attrs and Snapshot.ATTR_BOLD != 0).compareTo(false)
+                    val w = glyphWidth.getOrPut(key) { textPaint.measureText(glyph, 0, n) }
+                    canvas.drawText(glyph, 0, n, c * cellW + (span * cellW - w) / 2, y + baseline, textPaint)
                     decorate(canvas, attrs, c, c + span, y)
                     c += span
                 }
@@ -180,7 +185,7 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
                 val ch = s.char(i)
                 if (ch > ' '.code) {
                     style(s.bg(i), s.attrs(i))
-                    canvas.drawText(String(Character.toChars(ch)), x, y + baseline, textPaint)
+                    canvas.drawText(glyph, 0, Character.toChars(ch, glyph, 0), x, y + baseline, textPaint)
                 }
             } else {
                 bgPaint.style = Paint.Style.STROKE
