@@ -2,6 +2,9 @@ package es.mterm.android.ui
 
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
@@ -144,15 +147,20 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     }
 
     LaunchedEffect(fontSize) { view.setFontSize(fontSize) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(session) {
-        session.screen.collect {
-            // Una foto como mucho por fotograma: con mucha salida llegan cientos de
-            // frames por segundo y cada foto es una copia entera por JNI. Mientras se
-            // espera, el StateFlow se queda solo con el último.
-            withFrameNanos { }
-            val snap = session.snapshot()
-            view.setSnapshot(snap)
-            scrolledBack = snap?.scrollOffset ?: 0
+        // Solo con la app a la vista: en segundo plano no se sacan fotos (CPU y batería).
+        // Al volver, el StateFlow da el último cambio y se pinta la pantalla al día.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            session.screen.collect {
+                // Una foto como mucho por fotograma: con mucha salida llegan cientos de
+                // frames por segundo y cada foto es una copia entera por JNI. Mientras se
+                // espera, el StateFlow se queda solo con el último.
+                withFrameNanos { }
+                val snap = session.snapshot()
+                view.setSnapshot(snap)
+                scrolledBack = snap?.scrollOffset ?: 0
+            }
         }
     }
     LaunchedEffect(session) {
