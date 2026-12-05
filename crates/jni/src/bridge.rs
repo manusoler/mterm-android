@@ -72,7 +72,7 @@ pub fn install_command(line: &str) -> String {
 // ───────────────────────────── Servidores ─────────────────────────────
 
 /// Una conexión SSH y, cuando se han preguntado, las capacidades de su daemon.
-pub struct RemoteH(pub Remote, OnceLock<Vec<String>>);
+pub struct RemoteH(pub Remote, OnceLock<Vec<String>>, OnceLock<String>);
 
 pub struct ConnectArgs<'a> {
     pub host: &'a str,
@@ -92,7 +92,7 @@ pub fn connect(a: ConnectArgs) -> Res<RemoteH> {
     };
     let server = Server { host: a.host.trim().to_string(), port: a.port, user: a.user.trim().to_string() };
     let policy = HostKeyPolicy { known_hosts: a.known_hosts.into(), accept: a.accept.map(str::to_string) };
-    rt().block_on(Remote::connect(&server, auth, policy)).map(|r| RemoteH(r, OnceLock::new())).map_err(|e| match e {
+    rt().block_on(Remote::connect(&server, auth, policy)).map(|r| RemoteH(r, OnceLock::new(), OnceLock::new())).map_err(|e| match e {
         ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint }) => Failure { kind: "hostkey-unknown", detail: fingerprint },
         ConnectError::HostKey(HostKeyProblem::Changed { fingerprint }) => Failure { kind: "hostkey-changed", detail: fingerprint },
         ConnectError::AuthRejected => Failure { kind: "auth", detail: "el servidor rechazó la autenticación".into() },
@@ -101,8 +101,15 @@ pub fn connect(a: ConnectArgs) -> Res<RemoteH> {
 }
 
 impl RemoteH {
+    /// Versión de mterm en el servidor (`None` si no lo tiene). Una vez hallada
+    /// se recuerda para la conexión: cada pregunta es un `exec` con su ida y
+    /// vuelta. Si no está, se vuelve a mirar (puede instalarse entretanto).
     pub fn mterm_version(&self) -> Res<Option<String>> {
-        Ok(rt().block_on(self.0.mterm_version())?)
+        if let Some(v) = self.2.get() {
+            return Ok(Some(v.clone()));
+        }
+        let v = rt().block_on(self.0.mterm_version())?;
+        Ok(v.map(|v| self.2.get_or_init(|| v).clone()))
     }
 
     pub fn list_sessions(&self) -> Res<String> {
