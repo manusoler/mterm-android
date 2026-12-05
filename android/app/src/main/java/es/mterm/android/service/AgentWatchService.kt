@@ -128,7 +128,7 @@ class AgentWatchService : Service() {
             val before = last.put(key, a.state)
             val alert = a.state == "needs-input" || a.state == "error"
             if (alert && before != a.state && !isVisible(server, a)) notify(server, a, key)
-            if (!alert) NotificationManagerCompat.from(this).cancel(key, ALERT_ID)
+            if (!alert) NotificationManagerCompat.from(this).cancel(tag(key), ALERT_ID)
         }
         // Los que ya no están (agente cerrado, pane o sesión que desaparece): su aviso, fuera.
         forget(server.id) { it !in seen }
@@ -140,10 +140,18 @@ class AgentWatchService : Service() {
             val gone = last.keys.filter { it.startsWith("$serverId/") && which(it) }
             gone.forEach {
                 last.remove(it)
-                NotificationManagerCompat.from(this).cancel(it, ALERT_ID)
+                NotificationManagerCompat.from(this).cancel(tag(it), ALERT_ID)
             }
         }
     }
+
+    /**
+     * Etiqueta del aviso: un resumen de servidor/sesión/pane, que las apps con acceso a las
+     * notificaciones ven la etiqueta y el id del servidor no les incumbe.
+     */
+    private fun tag(key: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+            .take(12).joinToString("") { "%02x".format(it) }
 
     /** No avisar de lo que el usuario ya tiene delante. */
     private fun isVisible(server: Server, a: Agent): Boolean {
@@ -158,6 +166,7 @@ class AgentWatchService : Service() {
             .putExtra(MainActivity.EXTRA_SERVER, server.id)
             .putExtra(MainActivity.EXTRA_SESSION, a.session)
             .putExtra(MainActivity.EXTRA_PANE, a.pane)
+            .putExtra(MainActivity.EXTRA_TOKEN, MainActivity.openToken(this))
         val pi = PendingIntent.getActivity(this, key.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val title = if (a.state == "error") "${a.profile} terminó con error" else "${a.profile} te necesita"
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
@@ -178,7 +187,7 @@ class AgentWatchService : Service() {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
-        runCatching { NotificationManagerCompat.from(this).notify(key, ALERT_ID, n) }
+        runCatching { NotificationManagerCompat.from(this).notify(tag(key), ALERT_ID, n) }
     }
 
     private fun ongoing(count: Int) = NotificationCompat.Builder(this, CHANNEL_SERVICE)

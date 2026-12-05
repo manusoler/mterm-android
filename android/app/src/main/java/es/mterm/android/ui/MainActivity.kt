@@ -83,6 +83,12 @@ class MainActivity : ComponentActivity() {
     /** Notificación de un agente: abrir su sesión con su pane enfocado. */
     private fun handleIntent(intent: Intent?) {
         val serverId = intent?.getStringExtra(EXTRA_SERVER) ?: return
+        // La actividad está exportada (es la del lanzador): solo vale un intent que venga de
+        // nuestros avisos, que llevan el token de esta instalación.
+        if (intent.getStringExtra(EXTRA_TOKEN) != openToken(this)) {
+            intent.removeExtra(EXTRA_SERVER)
+            return
+        }
         val session = intent.getStringExtra(EXTRA_SESSION) ?: return
         val pane = intent.getIntExtra(EXTRA_PANE, 0).takeIf { it > 0 }
         intent.removeExtra(EXTRA_SERVER)
@@ -107,6 +113,20 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SERVER = "server"
         const val EXTRA_SESSION = "session"
         const val EXTRA_PANE = "pane"
+        const val EXTRA_TOKEN = "token"
+
+        @Volatile private var token: String? = null
+
+        /** Token aleatorio de esta instalación que llevan los intents de los avisos. */
+        fun openToken(context: android.content.Context): String = token ?: synchronized(this) {
+            token ?: run {
+                val prefs = context.applicationContext.getSharedPreferences("open-token", MODE_PRIVATE)
+                prefs.getString("token", null) ?: java.util.UUID.randomUUID().toString().also {
+                    prefs.edit().putString("token", it).apply()
+                }
+            }.also { token = it }
+        }
+
         private const val STATE_NAV = "nav"
 
         /** Para saber qué se está viendo desde el servicio de avisos. */
