@@ -59,6 +59,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.South
+import androidx.compose.material.icons.filled.North
+import androidx.compose.material.icons.filled.East
+import androidx.compose.material.icons.filled.West
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -204,37 +221,49 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         val tabsLayout = layout.takeUnless { session.isShell }
 
         @Composable
-        fun TabChips(l: Layout) {
-            l.tabs.forEachIndexed { i, tab ->
-                Chip(
-                    text = "${agentIcon(tab.agent).let { if (it.isEmpty()) "" else "$it " }}${i + 1} ${tab.title}".trim(),
-                    selected = tab.active,
-                    color = if (tab.agent != null) agentColor(tab.agent) else null,
-                    role = Role.Tab,
-                    desc = listOfNotNull("Pestaña ${i + 1} ${tab.title}".trim(), agentWords(tab.agent)).joinToString(", "),
-                    onClick = { session.command("tab.goto ${i + 1}") },
-                    onLongClick = {
-                        session.command("tab.goto ${i + 1}")
-                        promptInitial = tab.title
-                        prompt = PaletteEntry("Renombrar pestaña", "tab.rename", "Nombre")
-                    },
-                )
-            }
-            IconButton(onClick = { session.command("tab.new") }) { Icon(Icons.Default.Add, "Nueva pestaña") }
-            if (singlePane) {
-                // Solo llega el pane enfocado: moverse por los splits por dirección.
-                Text("pane:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
-                // Flechas dobles y en color: que no se confundan con las de cursor de la fila de teclas.
-                for ((arrow, dir, words) in listOf(
-                    Triple("⇐", "left", "la izquierda"), Triple("⇓", "down", "abajo"),
-                    Triple("⇑", "up", "arriba"), Triple("⇒", "right", "la derecha"),
-                )) {
-                    Chip(arrow, selected = false, color = MtermColors.accent, desc = "Pane de $words", onClick = { session.command("pane.focus $dir") })
+        fun TabRow(l: Layout) {
+            val rowState = rememberLazyListState()
+            // La pestaña activa siempre a la vista (al crear una, al lanzar un agente…).
+            val active = l.tabs.indexOfFirst { it.active }
+            // También si cambia su título (más largo, ya no cabe donde estaba).
+            LaunchedEffect(active, l.tabs.getOrNull(active)?.title) { if (active >= 0) rowState.animateScrollToItem(active) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                LazyRow(Modifier.weight(1f), state = rowState, verticalAlignment = Alignment.CenterVertically) {
+                    itemsIndexed(l.tabs) { i, tab ->
+                        Chip(
+                            text = "${i + 1} ${tab.title}".trim(),
+                            lead = agentIcon(tab.agent).ifEmpty { null },
+                            selected = tab.active,
+                            color = if (tab.agent != null) agentColor(tab.agent) else null,
+                            role = Role.Tab,
+                            maxWidth = 160.dp,
+                            desc = listOfNotNull("Pestaña ${i + 1} ${tab.title}".trim(), agentWords(tab.agent)).joinToString(", "),
+                            onClick = { session.command("tab.goto ${i + 1}") },
+                            onLongClick = {
+                                session.command("tab.goto ${i + 1}")
+                                promptInitial = tab.title
+                                prompt = PaletteEntry("Renombrar pestaña", "tab.rename", "Nombre")
+                            },
+                        )
+                    }
+                    item { IconButton(onClick = { session.command("tab.new") }) { Icon(Icons.Default.Add, "Nueva pestaña") } }
+                    if (!singlePane && l.panes.size > 1) {
+                        item { Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp)) }
+                        itemsIndexed(l.panes.sortedWith(compareBy({ it.y }, { it.x }))) { i, p ->
+                            Chip("${i + 1}", selected = p.pane == l.focus, role = Role.Tab, onClick = { session.command("pane.focus_id ${p.pane}") })
+                        }
+                    }
                 }
-            } else if (l.panes.size > 1) {
-                Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
-                l.panes.sortedWith(compareBy({ it.y }, { it.x })).forEachIndexed { i, p ->
-                    Chip("${i + 1}", selected = p.pane == l.focus, role = Role.Tab, onClick = { session.command("pane.focus_id ${p.pane}") })
+                if (singlePane) {
+                    // Solo llega el pane enfocado: moverse por los splits por dirección. Fijas a la
+                    // derecha (no se van con el scroll de las pestañas) y con flechas de brújula en
+                    // color, distintas de las de cursor de la fila de teclas.
+                    for ((icon, dir, words) in listOf(
+                        Triple(Icons.Default.West, "left", "la izquierda"), Triple(Icons.Default.South, "down", "abajo"),
+                        Triple(Icons.Default.North, "up", "arriba"), Triple(Icons.Default.East, "right", "la derecha"),
+                    )) {
+                        Chip("", selected = false, color = MtermColors.accent, icon = icon, desc = "Pane de $words", onClick = { session.command("pane.focus $dir") })
+                    }
                 }
             }
         }
@@ -257,11 +286,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     }
                     IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.MoreVert, "Comandos") }
                 }
-                tabsLayout?.let { l ->
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TabChips(l)
-                    }
-                }
+                tabsLayout?.let { TabRow(it) }
             }
             StatusBanner(status, compact, onRetry = { session.retry() }, onBack = { nav.pop() })
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -399,7 +424,19 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
 private fun needYou(n: Int) = if (n == 1) "1 agente te necesita" else "$n agentes te necesitan"
 
 @Composable
-private fun Chip(text: String, selected: Boolean, color: Color? = null, role: Role? = null, desc: String? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+private fun Chip(
+    text: String,
+    selected: Boolean,
+    color: Color? = null,
+    role: Role? = null,
+    desc: String? = null,
+    /** Glifo de estado delante del texto, en [color]. */
+    lead: String? = null,
+    icon: ImageVector? = null,
+    maxWidth: Dp = Dp.Unspecified,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     Box(
         Modifier.padding(horizontal = 2.dp)
             // TalkBack: cuál es la pestaña o el pane actual, y qué es (los glifos no se leen bien).
@@ -407,15 +444,26 @@ private fun Chip(text: String, selected: Boolean, color: Color? = null, role: Ro
                 if (role != null) { this.role = role; this.selected = selected }
                 if (desc != null) contentDescription = desc
             }
-            // Ancho mínimo de dedo: las flechas de pane eran de 30 dp.
-            .widthIn(min = 48.dp)
+            // Ancho mínimo de dedo; máximo para que un título largo no se coma la fila.
+            .widthIn(min = 48.dp, max = maxWidth)
             .clip(RoundedCornerShape(6.dp))
             .background(if (selected) MtermColors.accent.copy(alpha = 0.25f) else MtermColors.surface)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 13.sp, color = color ?: if (selected) MtermColors.fg else MtermColors.muted, maxLines = 1)
+        if (icon != null) {
+            Icon(icon, null, tint = color ?: MtermColors.fg, modifier = Modifier.size(20.dp))
+        } else {
+            // Seleccionada, el texto va en el color normal (el de estado no se lee sobre el
+            // fondo de selección) y el estado lo dice el glifo.
+            val textColor = if (selected) MtermColors.fg else color ?: MtermColors.muted
+            val label = buildAnnotatedString {
+                if (lead != null) withStyle(SpanStyle(color = color ?: textColor)) { append("$lead ") }
+                append(text)
+            }
+            Text(label, fontSize = 13.sp, color = textColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -432,7 +480,7 @@ private fun ExtraKeys(
     onAttention: () -> Unit = {},
 ) {
     @Composable
-    fun K(label: String, active: Int = 0, desc: String? = null, mod: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    fun K(label: String, active: Int = 0, desc: String? = null, mod: Boolean = false, icon: ImageVector? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
         Box(
             Modifier.padding(2.dp)
                 .then(if (desc != null) Modifier.semantics { contentDescription = desc } else Modifier)
@@ -456,7 +504,9 @@ private fun ExtraKeys(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = if (active == 2) MtermColors.bg else MtermColors.fg)
+            // Las flechas como iconos: el glifo monoespaciado salía de 8×3 dp.
+            if (icon != null) Icon(icon, null, tint = MtermColors.fg, modifier = Modifier.size(20.dp))
+            else Text(label, fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = if (active == 2) MtermColors.bg else MtermColors.fg)
         }
     }
     Column(Modifier.fillMaxWidth().background(MtermColors.bg)) {
@@ -468,10 +518,10 @@ private fun ExtraKeys(
             K("Ctrl", mods.ctrl, mod = true, onLong = { mods.ctrl = if (mods.ctrl == 2) 0 else 2 }) { mods.ctrl = if (mods.ctrl == 0) 1 else 0 }
             K("Alt", mods.alt, mod = true, onLong = { mods.alt = if (mods.alt == 2) 0 else 2 }) { mods.alt = if (mods.alt == 0) 1 else 0 }
             K("Tab") { onKey(Key.TAB) }
-            K("←") { onKey(Key.LEFT) }
-            K("↓") { onKey(Key.DOWN) }
-            K("↑") { onKey(Key.UP) }
-            K("→") { onKey(Key.RIGHT) }
+            K("←", icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft, desc = "Cursor a la izquierda") { onKey(Key.LEFT) }
+            K("↓", icon = Icons.Default.KeyboardArrowDown, desc = "Cursor abajo") { onKey(Key.DOWN) }
+            K("↑", icon = Icons.Default.KeyboardArrowUp, desc = "Cursor arriba") { onKey(Key.UP) }
+            K("→", icon = Icons.AutoMirrored.Filled.KeyboardArrowRight, desc = "Cursor a la derecha") { onKey(Key.RIGHT) }
             for (c in listOf("|", "~", "/", "-", "_", "*", "&", ";", "$", "'", "\"", "`", "<", ">", "{", "}", "[", "]")) K(c) { onText(c) }
             K("Inicio") { onKey(Key.HOME) }
             K("Fin") { onKey(Key.END) }
