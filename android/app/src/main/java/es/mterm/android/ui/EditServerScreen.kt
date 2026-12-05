@@ -64,7 +64,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
 
     Scaffold(topBar = { BackBar(if (existing == null) "Nuevo servidor" else "Editar servidor", nav) }) { pad ->
         Column(
-            Modifier.padding(pad).padding(16.dp).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),
+            Modifier.padding(pad).readableWidth().padding(ScreenMargin).verticalScroll(rememberScrollState()).imePadding(),
         ) {
             OutlinedTextField(name, { name = it }, label = { Text("Nombre (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))

@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -59,6 +63,15 @@ fun BackBar(title: String, nav: Nav, actions: @Composable () -> Unit = {}) {
         actions = { actions() },
     )
 }
+
+/** Relleno de un TextButton suelto cuyo texto se alinea con el del resto de la pantalla. */
+val FlushStart = PaddingValues(start = 0.dp, top = 8.dp, end = 12.dp, bottom = 8.dp)
+
+/** Margen lateral de todas las pantallas. */
+val ScreenMargin = 16.dp
+
+/** Contenido de una pantalla: en horizontal y en tabletas no pasa de 600 dp y queda centrado. */
+fun Modifier.readableWidth(): Modifier = fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 600.dp)
 
 fun copyToClipboard(context: Context, label: String, text: String, toast: String = "Copiado") {
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))

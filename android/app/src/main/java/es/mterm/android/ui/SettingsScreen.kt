@@ -66,7 +66,7 @@ fun SettingsScreen(nav: Nav) {
     val watched = app.servers.servers.collectAsState().value.count { it.notify }
 
     Scaffold(topBar = { BackBar("Ajustes", nav) }) { pad ->
-        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).readableWidth().padding(ScreenMargin)) {
             SectionTitle("Tamaño de letra: ${"%.0f".format(font)} sp")
             SupportingText("También se cambia pellizcando la terminal.")
             Slider(

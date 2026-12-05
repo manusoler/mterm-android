@@ -71,7 +71,7 @@ fun KeyScreen(nav: Nav) {
     }
 
     Scaffold(topBar = { BackBar("Clave del móvil", nav) }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.padding(pad).readableWidth().padding(ScreenMargin).verticalScroll(rememberScrollState())) {
             Text("Para entrar en un servidor con esta clave, su línea tiene que estar en ~/.ssh/authorized_keys del usuario.")
             Spacer(Modifier.height(12.dp))
             Card(Modifier.fillMaxWidth(), colors = mtermCardColors()) {
@@ -111,8 +111,9 @@ fun KeyScreen(nav: Nav) {
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
             SectionTitle("Otras opciones")
-            TextButton(onClick = { dialog = "import" }) { Text("Importar una clave privada…") }
-            TextButton(onClick = { dialog = "regen" }) { Text("Generar una clave nueva…", color = MtermColors.red) }
+            // Sin el margen propio del botón: el texto, alineado con el resto de la pantalla.
+            TextButton(onClick = { dialog = "import" }, contentPadding = FlushStart) { Text("Importar una clave privada…") }
+            TextButton(onClick = { dialog = "regen" }, contentPadding = FlushStart) { Text("Generar una clave nueva…", color = MtermColors.red) }
         }
     }
 

@@ -213,7 +213,7 @@ fun ServerHomeScreen(nav: Nav, id: String) {
 
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().padding(horizontal = ScreenMargin, vertical = 24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         // Los textos de varias líneas, centrados como el resto.
         ProvideTextStyle(LocalTextStyle.current.copy(textAlign = TextAlign.Center)) { content() }
     }
@@ -227,7 +227,7 @@ private fun ReadyContent(
     onNewSession: () -> Unit,
     onShell: () -> Unit,
 ) {
-    LazyColumn(contentPadding = PaddingValues(12.dp)) {
+    LazyColumn(Modifier.readableWidth(), contentPadding = PaddingValues(horizontal = ScreenMargin, vertical = 12.dp)) {
         item {
             Text(s.version ?: "Sin mterm: solo shell SSH (las sesiones no sobreviven a desconexiones)", color = MtermColors.muted)
             s.warning?.let { Text(it, color = MtermColors.yellow) }
