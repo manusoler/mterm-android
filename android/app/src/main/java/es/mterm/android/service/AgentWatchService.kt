@@ -91,33 +91,79 @@ class AgentWatchService : Service() {
     private suspend fun watch(server: Server) {
         val app = MtermApp.instance
         var failures = 0
-        while (currentCoroutineContext().isActive) {
-            try {
-                val remote = app.connections.get(server)
+        var problem = false
+        try {
+            while (currentCoroutineContext().isActive) {
                 try {
-                    remote.watchAgents().use { w ->
-                        failures = 0
+                    val remote = app.connections.get(server)
+                    if (problem) {
+                        problem = false
+                        NotificationManagerCompat.from(this).cancel(problemTag(server), PROBLEM_ID)
+                    }
+                    try {
+                        remote.watchAgents().use { w ->
+                            failures = 0
+                            while (currentCoroutineContext().isActive) {
+                                w.poll(POLL_MS)?.let { synchronized(last) { check(server, Agent.listFromJson(it)) } }
+                            }
+                        }
+                    } catch (e: MtermException) {
+                        if (e.kind != "unsupported") throw e
+                        // Daemon anterior a `watch-agents`: preguntar de vez en cuando.
                         while (currentCoroutineContext().isActive) {
-                            w.poll(POLL_MS)?.let { synchronized(last) { check(server, Agent.listFromJson(it)) } }
+                            val agents = Agent.listFromJson(remote.listAgents())
+                            synchronized(last) { check(server, agents) }
+                            failures = 0
+                            delay(app.settings.watchInterval * 1000L)
                         }
                     }
                 } catch (e: MtermException) {
-                    if (e.kind != "unsupported") throw e
-                    // Daemon anterior a `watch-agents`: preguntar de vez en cuando.
-                    while (currentCoroutineContext().isActive) {
-                        val agents = Agent.listFromJson(remote.listAgents())
-                        synchronized(last) { check(server, agents) }
-                        failures = 0
-                        delay(app.settings.watchInterval * 1000L)
+                    app.connections.drop(server.id)
+                    if (e.kind == "hostkey-changed" || e.kind == "hostkey-unknown" || e.kind == "auth") {
+                        // Esto no se arregla solo: decirlo (una vez) en vez de dejar de avisar en
+                        // silencio, y volver a probar de tarde en tarde por si se arregla en la app.
+                        if (!problem) {
+                            problem = true
+                            notifyProblem(server, e.kind)
+                        }
+                        delay(5 * 60_000L)
+                    } else {
+                        // Sin red o servidor caído: conexión nueva tras una espera creciente.
+                        failures++
+                        delay(minOf(60_000L, 2_000L shl minOf(failures, 5)))
                     }
                 }
-            } catch (e: MtermException) {
-                // Sin red o servidor caído: conexión nueva tras una espera creciente.
-                app.connections.drop(server.id)
-                failures++
-                delay(minOf(60_000L, 2_000L shl minOf(failures, 5)))
             }
+        } finally {
+            // Servidor quitado o sin avisos: su problema ya no viene a cuento.
+            if (problem) NotificationManagerCompat.from(this).cancel(problemTag(server), PROBLEM_ID)
         }
+    }
+
+    private fun problemTag(server: Server) = "problem-" + tag(server.id)
+
+    /** No se puede vigilar [server] hasta que el usuario haga algo (huella, clave). */
+    private fun notifyProblem(server: Server, kind: String) {
+        val text = when (kind) {
+            "hostkey-changed" -> "Su huella ha cambiado. Ábrelo en la app para revisarla antes de fiarte."
+            "hostkey-unknown" -> "Su huella aún no está confirmada. Ábrelo en la app para aceptarla."
+            else -> "Rechaza la clave del móvil. Ábrelo en la app para instalarla."
+        }
+        val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_mterm)
+            .setContentTitle("No se vigilan los agentes de ${server.label}")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setGroup(GROUP_ALERTS)
+            .setAllowSystemGeneratedContextualActions(false)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .build()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        runCatching { NotificationManagerCompat.from(this).notify(problemTag(server), PROBLEM_ID, n) }
     }
 
     private fun check(server: Server, agents: List<Agent>) {
@@ -212,6 +258,7 @@ class AgentWatchService : Service() {
         private const val GROUP_SERVICE = "es.mterm.android.watch"
         private const val ONGOING_ID = 1
         private const val ALERT_ID = 2
+        private const val PROBLEM_ID = 3
         private const val POLL_MS = 5_000
 
         /**
