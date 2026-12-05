@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import es.mterm.android.MtermApp
@@ -56,26 +57,32 @@ fun EditServerScreen(nav: Nav, id: String?) {
     var permissionAsked by remember { mutableStateOf(existing?.notify == true || Build.VERSION.SDK_INT < 33) }
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAsked = true }
 
-    val valid = host.isNotBlank() && user.isNotBlank() && port.toIntOrNull() in 1..65535
+    val portBad = port.toIntOrNull() !in 1..65535
+    val valid = host.isNotBlank() && user.isNotBlank() && !portBad
+    // Por qué «Guardar» está desactivado.
+    val missing = listOfNotNull("el host".takeIf { host.isBlank() }, "el usuario".takeIf { user.isBlank() }, "un puerto válido".takeIf { portBad })
 
     Scaffold(topBar = { BackBar(if (existing == null) "Nuevo servidor" else "Editar servidor", nav) }) { pad ->
         Column(
             Modifier.padding(pad).padding(16.dp).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),
         ) {
-            OutlinedTextField(name, { name = it }, label = { Text("Nombre (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(name, { name = it }, label = { Text("Nombre (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
             OutlinedTextField(
                 host, { host = it.trim() }, label = { Text("Host o IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Next),
             )
             Row {
                 OutlinedTextField(
                     user, { user = it.trim() }, label = { Text("Usuario") }, singleLine = true, modifier = Modifier.weight(2f),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Next),
                 )
                 Spacer(Modifier.padding(4.dp))
                 OutlinedTextField(
                     port, { port = it.filter(Char::isDigit) }, label = { Text("Puerto") }, singleLine = true, modifier = Modifier.weight(1f),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    isError = portBad,
+                    supportingText = if (portBad) ({ Text("1 a 65535") }) else null,
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -110,6 +117,9 @@ fun EditServerScreen(nav: Nav, id: String?) {
                     nav.pop()
                 },
             ) { Text("Guardar") }
+            if (missing.isNotEmpty()) {
+                SupportingText("Para guardar falta " + (missing.dropLast(1).joinToString(", ").ifEmpty { null }?.let { "$it y " } ?: "") + missing.last() + ".")
+            }
             if (existing != null) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
