@@ -2,6 +2,7 @@ package es.mterm.android.ui
 
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -443,29 +444,31 @@ private data class PaletteEntry(
     val help: String? = null,
     val mtermOnly: Boolean = true,
     val confirm: String? = null,
+    /** Grupo con el que sale en la paleta (subtítulo y separador). */
+    val group: String = "",
 )
 
 private val PALETTE = listOf(
-    PaletteEntry("Pegar", "paste", mtermOnly = false),
-    PaletteEntry("Copiar toda la pantalla", "copy", mtermOnly = false),
-    PaletteEntry("Seleccionar texto…", "select", mtermOnly = false),
-    PaletteEntry("Letra más grande", "font+", mtermOnly = false),
-    PaletteEntry("Letra más pequeña", "font-", mtermOnly = false),
-    PaletteEntry("Agente que te necesita", "agent.attention"),
-    PaletteEntry("Lanzar agente…", "agent.launch", "Perfil y petición", "Por ejemplo: claude arregla los tests\nCon --worktree=nombre, en un worktree aparte."),
-    PaletteEntry("Nueva pestaña", "tab.new"),
-    PaletteEntry("Pestaña siguiente", "tab.next"),
-    PaletteEntry("Pestaña anterior", "tab.prev"),
-    PaletteEntry("Renombrar pestaña…", "tab.rename", "Nombre"),
-    PaletteEntry("Cerrar pestaña", "tab.close", confirm = "Se cierran la pestaña y todo lo que corre en ella."),
-    PaletteEntry("Dividir a la derecha", "pane.split_right"),
-    PaletteEntry("Dividir hacia abajo", "pane.split_down"),
-    PaletteEntry("Zoom del pane", "pane.zoom"),
-    PaletteEntry("Mover el pane a una pestaña nueva", "pane.break"),
-    PaletteEntry("Cerrar pane", "pane.close", confirm = "Se cierra el pane y lo que corre en él."),
-    PaletteEntry("Buscar en el historial…", "view.search", "Texto"),
-    PaletteEntry("Buscar siguiente", "view.search_next"),
-    PaletteEntry("Ir abajo del historial", "view.bottom"),
+    PaletteEntry("Pegar", "paste", mtermOnly = false, group = "Texto"),
+    PaletteEntry("Copiar toda la pantalla", "copy", mtermOnly = false, group = "Texto"),
+    PaletteEntry("Seleccionar texto…", "select", mtermOnly = false, group = "Texto"),
+    PaletteEntry("Letra más grande", "font+", mtermOnly = false, group = "Texto"),
+    PaletteEntry("Letra más pequeña", "font-", mtermOnly = false, group = "Texto"),
+    PaletteEntry("Agente que te necesita", "agent.attention", group = "Agentes"),
+    PaletteEntry("Lanzar agente…", "agent.launch", "Perfil y petición", "Por ejemplo: claude arregla los tests\nCon --worktree=nombre, en un worktree aparte.", group = "Agentes"),
+    PaletteEntry("Nueva pestaña", "tab.new", group = "Pestañas"),
+    PaletteEntry("Pestaña siguiente", "tab.next", group = "Pestañas"),
+    PaletteEntry("Pestaña anterior", "tab.prev", group = "Pestañas"),
+    PaletteEntry("Renombrar pestaña…", "tab.rename", "Nombre", group = "Pestañas"),
+    PaletteEntry("Cerrar pestaña", "tab.close", confirm = "Se cierran la pestaña y todo lo que corre en ella.", group = "Pestañas"),
+    PaletteEntry("Dividir a la derecha", "pane.split_right", group = "Panes"),
+    PaletteEntry("Dividir hacia abajo", "pane.split_down", group = "Panes"),
+    PaletteEntry("Zoom del pane", "pane.zoom", group = "Panes"),
+    PaletteEntry("Mover el pane a una pestaña nueva", "pane.break", group = "Panes"),
+    PaletteEntry("Cerrar pane", "pane.close", confirm = "Se cierra el pane y lo que corre en él.", group = "Panes"),
+    PaletteEntry("Buscar en el historial…", "view.search", "Texto", group = "Historial"),
+    PaletteEntry("Buscar siguiente", "view.search_next", group = "Historial"),
+    PaletteEntry("Ir abajo del historial", "view.bottom", group = "Historial"),
 )
 
 @Composable
@@ -474,10 +477,21 @@ private fun Palette(shell: Boolean, onPick: (PaletteEntry) -> Unit, onDismiss: (
         onDismissRequest = onDismiss,
         title = { Text("Comandos") },
         text = {
+            // Por grupos, con subtítulo y separador: 20 órdenes sueltas costaban de recorrer y
+            // no se notaba que la lista seguía. Lo que destruye va al final de su grupo, en rojo.
             LazyColumn {
-                items(PALETTE.filter { !shell || !it.mtermOnly }) { e ->
-                    TextButton(onClick = { onPick(e) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(e.label, modifier = Modifier.fillMaxWidth(), color = if (e.confirm != null) MtermColors.red else Color.Unspecified)
+                PALETTE.filter { !shell || !it.mtermOnly }.groupBy { it.group }.entries.forEachIndexed { gi, (group, entries) ->
+                    item(key = "g$group") {
+                        if (gi > 0) HorizontalDivider(Modifier.padding(top = 4.dp), color = MtermColors.surface)
+                        Text(
+                            group, style = MaterialTheme.typography.labelMedium, color = MtermColors.accent,
+                            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp).semantics { heading() },
+                        )
+                    }
+                    items(entries, key = { it.command }) { e ->
+                        TextButton(onClick = { onPick(e) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(e.label, modifier = Modifier.fillMaxWidth(), color = if (e.confirm != null) MtermColors.red else Color.Unspecified)
+                        }
                     }
                 }
             }
