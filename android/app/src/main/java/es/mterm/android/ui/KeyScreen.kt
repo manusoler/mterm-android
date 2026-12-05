@@ -213,6 +213,11 @@ private fun ViaServerDialog(servers: List<Server>, onDone: (Server, Server) -> U
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SupportingText("Desde un servidor en el que el móvil ya entra (A) se ejecuta ssh hacia el otro (B) para añadir la clave. A tiene que poder entrar en B con su propia clave.")
                 Spacer(Modifier.height(8.dp))
+                if (servers.size < 2) {
+                    // Con uno solo no hay B que elegir: decirlo en vez de dejar la lista vacía.
+                    Text("Hacen falta al menos dos servidores en la app: añade también el servidor B (el que aún no tiene la clave) y vuelve aquí.")
+                    return@Column
+                }
                 Text("A (ya entra el móvil):", style = MaterialTheme.typography.titleSmall)
                 servers.forEach { s -> DropdownMenuItem(text = { Text(s.label) }, onClick = { via = s }, leadingIcon = { RadioButton(via == s, { via = s }) }) }
                 Text("B (instalar aquí):", style = MaterialTheme.typography.titleSmall)
