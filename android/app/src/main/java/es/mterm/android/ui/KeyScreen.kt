@@ -191,7 +191,11 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
         text = {
             Column {
                 SupportingText("Pega una clave en formato OpenSSH. Mejor una propia del móvil que la del PC: así puedes quitarle el acceso solo a él.")
-                OutlinedTextField(pem, { pem = it }, label = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") }, minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    pem, { pem = it }, label = { Text("Clave privada (formato OpenSSH)") },
+                    placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+                    minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth(),
+                )
                 OutlinedTextField(
                     pass, { pass = it }, label = { Text("Frase (si tiene)") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),

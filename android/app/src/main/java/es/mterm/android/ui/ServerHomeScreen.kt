@@ -159,8 +159,10 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                         Text(friendly.replaceFirstChar { it.uppercase() } + ".")
                         Spacer(Modifier.height(8.dp))
                     }
-                    // El detalle técnico, por si hace falta buscarlo.
-                    Text(s.message, fontFamily = FontFamily.Monospace, color = MtermColors.muted, fontSize = 12.sp)
+                    // El detalle técnico, por si hace falta buscarlo (si no dice lo mismo que la frase).
+                    if (friendly == null || !s.message.contains(friendly.removePrefix("el servidor "), ignoreCase = true)) {
+                        Text(s.message, fontFamily = FontFamily.Monospace, color = MtermColors.muted, fontSize = 12.sp)
+                    }
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { reload++ }) { Text("Reintentar") }
                     Spacer(Modifier.height(8.dp))
@@ -230,7 +232,7 @@ private fun ReadyContent(
 ) {
     LazyColumn(Modifier.readableWidth(), contentPadding = PaddingValues(horizontal = ScreenMargin, vertical = 12.dp)) {
         item {
-            Text(s.version ?: "Sin mterm: solo shell SSH (las sesiones no sobreviven a desconexiones)", color = MtermColors.muted)
+            Text(s.version?.let { "$it en el servidor" } ?: "Sin mterm: solo shell SSH (las sesiones no sobreviven a desconexiones)", color = MtermColors.muted)
             s.warning?.let { Text(it, color = MtermColors.yellow) }
             Spacer(Modifier.height(12.dp))
             // Con letra grande los botones bajan a otra línea en vez de partir su texto.
