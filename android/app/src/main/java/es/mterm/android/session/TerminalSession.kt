@@ -162,9 +162,16 @@ class TerminalSession(
         kick.trySend(Unit)
         val c = conn
         conn = null
+        val done = CompletableDeferred<Unit>()
+        closing.add(done)
         scope.launch {
-            runCatching { c?.close() }
-            scope.cancel()
+            try {
+                runCatching { c?.close() }
+            } finally {
+                done.complete(Unit)
+                closing.remove(done)
+                scope.cancel()
+            }
         }
     }
 
@@ -266,5 +273,14 @@ class TerminalSession(
             "disconnected" -> return End.Lost(if (o.isNull("error")) null else o.optString("error"))
         }
         return null
+    }
+
+    companion object {
+        private val closing = java.util.concurrent.CopyOnWriteArrayList<CompletableDeferred<Unit>>()
+
+        /** Espera (hasta [ms]) a que las terminales que se acaban de cerrar suelten el daemon. */
+        suspend fun awaitClosed(ms: Long = 1_500) {
+            withTimeoutOrNull(ms) { closing.toList().forEach { it.await() } }
+        }
     }
 }

@@ -46,6 +46,7 @@ import es.mterm.android.core.MtermException
 import es.mterm.android.data.Agent
 import es.mterm.android.data.SessionInfo
 import es.mterm.android.session.Target
+import es.mterm.android.session.TerminalSession
 import es.mterm.android.session.friendlyError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -80,6 +81,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
     LaunchedEffect(reload) {
         if (state !is HomeState.Ready) state = HomeState.Loading
         state = try {
+            // Recién salidos de una terminal: que no cuente como cliente conectado.
+            TerminalSession.awaitClosed()
             val remote = app.connections.get(server, accept)
             withContext(Dispatchers.IO) {
                 val version = remote.mtermVersion()
