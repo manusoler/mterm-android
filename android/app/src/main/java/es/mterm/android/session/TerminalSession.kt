@@ -157,7 +157,18 @@ class TerminalSession(
     }
 
     /** Comando de mterm por nombre (`tab.new`, `pane.focus_id 3`…). */
-    fun command(text: String): Boolean = conn?.let { runCatching { it.command(text) }.getOrDefault(false) } ?: false
+    fun command(text: String): Boolean {
+        val c = conn
+        if (c == null) {
+            // Reconectando: que no parezca que el botón no hace nada.
+            _messages.tryEmit(Message.Notice("Sin conexión: la orden no se ha enviado"))
+            return false
+        }
+        return runCatching { c.command(text) }.getOrDefault(false)
+    }
+
+    /** Hay conexión con el servidor (para distinguir «sin conexión» de «orden no entendida»). */
+    val connected: Boolean get() = conn != null
 
     fun snapshot(): Snapshot? = conn?.let { runCatching { it.snapshot(0) }.getOrNull() }
 

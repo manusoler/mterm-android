@@ -381,7 +381,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             initial = promptInitial,
             onDone = {
             prompt = null
-            if (!session.command("${e.command} ${it.trim()}")) Toast.makeText(context, "No se entendió el comando", Toast.LENGTH_SHORT).show()
+            if (!session.command("${e.command} ${it.trim()}") && session.connected) Toast.makeText(context, "No se entendió el comando", Toast.LENGTH_SHORT).show()
         }, onCancel = { prompt = null })
     }
 }
