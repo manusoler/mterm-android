@@ -109,6 +109,8 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     var showMenu by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf<String?>(null) }
     var prompt by remember { mutableStateOf<PaletteEntry?>(null) }
+    // Texto con el que arranca el diálogo (al renombrar, el nombre actual de la pestaña).
+    var promptInitial by remember { mutableStateOf("") }
     var confirmEntry by remember { mutableStateOf<PaletteEntry?>(null) }
     // Líneas que la vista está por encima del final (mirando el historial).
     var scrolledBack by remember { mutableIntStateOf(0) }
@@ -213,6 +215,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     onClick = { session.command("tab.goto ${i + 1}") },
                     onLongClick = {
                         session.command("tab.goto ${i + 1}")
+                        promptInitial = tab.title
                         prompt = PaletteEntry("Renombrar pestaña", "tab.rename", "Nombre")
                     },
                 )
@@ -323,7 +326,10 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     e.command == "select" -> showText = session.screenText()
                     e.command == "font+" -> app.settings.setFontSize(fontSize + 1)
                     e.command == "font-" -> app.settings.setFontSize(fontSize - 1)
-                    e.argLabel != null -> prompt = e
+                    e.argLabel != null -> {
+                        promptInitial = if (e.command == "tab.rename") layout?.tabs?.firstOrNull { it.active }?.title.orEmpty() else ""
+                        prompt = e
+                    }
                     e.confirm != null -> confirmEntry = e
                     else -> session.command(e.command)
                 }
@@ -343,7 +349,12 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         )
     }
     prompt?.let { e ->
-        TextPrompt(e.label, e.argLabel ?: "", help = e.help, onDone = {
+        TextPrompt(
+            e.label.removeSuffix("…"), e.argLabel ?: "", help = e.help,
+            // El verbo de la entrada (Renombrar, Buscar, Lanzar) en el botón, y renombrar parte del nombre actual.
+            confirm = e.label.substringBefore(' '),
+            initial = promptInitial,
+            onDone = {
             prompt = null
             if (!session.command("${e.command} ${it.trim()}")) Toast.makeText(context, "No se entendió el comando", Toast.LENGTH_SHORT).show()
         }, onCancel = { prompt = null })
@@ -355,7 +366,7 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
     val (text, color, action) = when (status) {
         Status.Connected -> return
         Status.Connecting -> Triple("Conectando…", MtermColors.muted, null)
-        is Status.Reconnecting -> Triple("Reconectando (${friendlyError(status.reason) ?: status.reason})…", MtermColors.yellow, "Ahora" to onRetry)
+        is Status.Reconnecting -> Triple("Reconectando (${friendlyError(status.reason) ?: status.reason})…", MtermColors.yellow, "Reintentar" to onRetry)
         is Status.Ended -> Triple(status.reason, MtermColors.muted, "Volver" to onBack)
         is Status.Failed -> Triple(
             when (status.kind) {
