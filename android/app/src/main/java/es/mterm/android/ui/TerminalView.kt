@@ -69,7 +69,8 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         setFontSize(fontSp)
     }
 
-    fun setFontSize(sp: Float) {
+    /** [report] `false` mientras dura el pellizco: la pty remota se redimensiona una vez, al soltar. */
+    fun setFontSize(sp: Float, report: Boolean = true) {
         fontSp = sp
         textPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
         cellW = textPaint.measureText("M")
@@ -77,7 +78,7 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         cellH = (fm.descent - fm.ascent).let { kotlin.math.ceil(it) }
         baseline = -fm.ascent
         glyphWidth.clear()
-        reportSize(width, height)
+        if (report) reportSize(width, height)
         invalidate()
     }
 
@@ -269,22 +270,26 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     })
 
     private val scale = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        private var startSp = 0f
+
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
             scaling = true
+            startSp = fontSp
             return true
         }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val sp = (fontSp * detector.scaleFactor).coerceIn(7f, 28f)
-            if (abs(sp - fontSp) >= 0.5f) {
-                setFontSize(sp)
-                callbacks.onFontSize(sp)
-            }
+            if (abs(sp - fontSp) >= 0.5f) setFontSize(sp, report = false)
             return true
         }
 
         override fun onScaleEnd(detector: ScaleGestureDetector) {
             scaling = false
+            if (fontSp != startSp) {
+                reportSize(width, height)
+                callbacks.onFontSize(fontSp)
+            }
         }
     })
 
