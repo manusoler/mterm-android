@@ -54,6 +54,7 @@ private fun TerminalPreview(fontSize: Float, modifier: Modifier) {
             override fun takeMods() = KeyEncoder.Mods()
         })
         v.isFocusable = false
+        v.previewDescription = "Vista previa de la letra de la terminal"
         v
     }
     LaunchedEffect(fontSize) { view.setFontSize(fontSize) }

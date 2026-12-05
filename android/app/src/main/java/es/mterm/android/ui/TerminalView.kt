@@ -242,8 +242,18 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         return sb.trimEnd().toString()
     }
 
+    /**
+     * Con valor, la vista es solo una muestra (Ajustes): TalkBack la lee con esta descripción y
+     * no como un campo de texto editable.
+     */
+    var previewDescription: String? = null
+
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
+        previewDescription?.let {
+            info.contentDescription = it
+            return
+        }
         // Un campo de texto: recibe el teclado y su contenido es la pantalla.
         info.className = EditText::class.java.name
         info.hintText = "Terminal"
