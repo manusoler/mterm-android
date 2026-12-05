@@ -20,6 +20,16 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class DeviceKey(private val context: Context) {
     private val file get() = File(context.filesDir, "device_key.enc")
+
+    /** A un temporal y renombrado: si el proceso muere a mitad, queda la clave anterior entera. */
+    private fun writeAtomically(bytes: ByteArray) {
+        val tmp = File(context.filesDir, "device_key.enc.tmp")
+        java.io.FileOutputStream(tmp).use { out ->
+            out.write(bytes)
+            out.fd.sync()
+        }
+        if (!tmp.renameTo(file)) throw java.io.IOException("no se pudo guardar la clave")
+    }
     @Volatile private var cached: String? = null
 
     val exists: Boolean get() = file.exists()
@@ -47,7 +57,7 @@ class DeviceKey(private val context: Context) {
     @Synchronized
     fun import(pem: String, passphrase: String?) {
         val plain = Native.normalizeKey(pem, passphrase)
-        file.writeBytes(encrypt(plain))
+        writeAtomically(encrypt(plain))
         cached = plain
     }
 
@@ -64,7 +74,7 @@ class DeviceKey(private val context: Context) {
 
     private fun generate(): String {
         val pem = Native.generateKey("mterm-android@${Build.MODEL.replace(' ', '-')}")
-        file.writeBytes(encrypt(pem))
+        writeAtomically(encrypt(pem))
         return pem
     }
 

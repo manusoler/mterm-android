@@ -2,6 +2,7 @@ package es.mterm.android.ui
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -191,6 +192,11 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
         text = {
             Column {
                 SupportingText("Pega una clave en formato OpenSSH. Mejor una propia del móvil que la del PC: así puedes quitarle el acceso solo a él.")
+                Text(
+                    "Sustituye a la clave actual del móvil, que deja de existir: no podrás entrar en los servidores que solo tengan esa.",
+                    color = MtermColors.red, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
                 OutlinedTextField(
                     pem, { pem = it }, label = { Text("Clave privada (formato OpenSSH)") },
                     placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
@@ -204,7 +210,11 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
                 )
             }
         },
-        confirmButton = { TextButton(enabled = pem.contains("PRIVATE KEY"), onClick = { onDone(pem.trim() + "\n", pass.ifBlank { null }) }) { Text("Importar") } },
+        confirmButton = {
+            TextButton(enabled = pem.contains("PRIVATE KEY"), onClick = { onDone(pem.trim() + "\n", pass.ifBlank { null }) }) {
+                Text("Sustituir", color = if (pem.contains("PRIVATE KEY")) MtermColors.red else Color.Unspecified)
+            }
+        },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
     )
 }
