@@ -169,6 +169,8 @@ class AgentWatchService : Service() {
             // Grupo propio (sin resumen): el sistema no los mete con la de vigilancia en un
             // grupo automático cuyo toque abre la app en vez del pane de cada aviso.
             .setGroup(GROUP_ALERTS)
+            // Sin acciones que añade el sistema: «NOTAS.md» no es un enlace a una web.
+            .setAllowSystemGeneratedContextualActions(false)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
