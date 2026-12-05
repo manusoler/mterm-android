@@ -75,12 +75,12 @@ class AgentWatchService : Service() {
         while (scope.isActive) {
             val watched = app.servers.servers.value.filter { it.notify }.associateBy { it.id }
             if (watched.isEmpty()) {
-                jobs.values.forEach { it.second.cancel() }
+                jobs.forEach { (id, j) -> j.second.cancel(); forget(id) }
                 stopSelf()
                 return
             }
             // Quitados o editados (otro host, puerto o usuario): fuera el vigilante viejo.
-            jobs.filter { (id, j) -> watched[id] != j.first }.keys.forEach { jobs.remove(it)?.second?.cancel() }
+            jobs.filter { (id, j) -> watched[id] != j.first }.keys.forEach { jobs.remove(it)?.second?.cancel(); forget(it) }
             for ((id, server) in watched) {
                 if (jobs[id]?.second?.isActive != true) jobs[id] = server to scope.launch { watch(server) }
             }
@@ -130,7 +130,19 @@ class AgentWatchService : Service() {
             if (alert && before != a.state && !isVisible(server, a)) notify(server, a, key)
             if (!alert) NotificationManagerCompat.from(this).cancel(key, ALERT_ID)
         }
-        last.keys.removeAll { it.startsWith("${server.id}/") && it !in seen }
+        // Los que ya no están (agente cerrado, pane o sesión que desaparece): su aviso, fuera.
+        forget(server.id) { it !in seen }
+    }
+
+    /** Olvida (y retira el aviso de) los agentes de ese servidor que cumplan [which]. */
+    private fun forget(serverId: String, which: (String) -> Boolean = { true }) {
+        synchronized(last) {
+            val gone = last.keys.filter { it.startsWith("$serverId/") && which(it) }
+            gone.forEach {
+                last.remove(it)
+                NotificationManagerCompat.from(this).cancel(it, ALERT_ID)
+            }
+        }
     }
 
     /** No avisar de lo que el usuario ya tiene delante. */
