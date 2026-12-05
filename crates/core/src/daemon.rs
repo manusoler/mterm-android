@@ -68,20 +68,25 @@ impl Attached {
     }
 }
 
+/// Plazo para la primera respuesta del daemon.
+const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 async fn handshake<R, W>(reader: &mut R, writer: &mut W, hello: &ClientMsg) -> Result<ServerMsg>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
     use tokio::io::AsyncWriteExt;
-    let sent = async {
+    let exchange = async {
         protocol::io::write(writer, hello).await?;
-        writer.flush().await
+        writer.flush().await?;
+        protocol::io::read::<ServerMsg, _>(reader).await
     };
     // Si no se puede ni enviar, el canal ya está cerrado: mismo caso que no contestar.
-    let answer = match sent.await {
-        Ok(()) => protocol::io::read::<ServerMsg, _>(reader).await,
-        Err(e) => Err(e),
+    // Un daemon colgado (o un `.bashrc` que no deja arrancar `mterm proxy`) no deja la
+    // pantalla esperando para siempre.
+    let Ok(answer) = tokio::time::timeout(ANSWER_TIMEOUT, exchange).await else {
+        bail!("el daemon de mterm no contestó en {} s", ANSWER_TIMEOUT.as_secs());
     };
     match answer {
         Ok(Some(ServerMsg::Rejected { reason })) => bail!("el daemon rechazó la conexión: {reason}"),
@@ -124,9 +129,15 @@ pub async fn features<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Ve
     let (r, mut w) = tokio::io::split(stream);
     let mut r = BufReader::new(r);
     use tokio::io::AsyncWriteExt;
-    protocol::io::write(&mut w, &ClientMsg::Features).await?;
-    w.flush().await?;
-    match protocol::io::read::<ServerMsg, _>(&mut r).await {
+    let exchange = async {
+        protocol::io::write(&mut w, &ClientMsg::Features).await?;
+        w.flush().await?;
+        protocol::io::read::<ServerMsg, _>(&mut r).await
+    };
+    let Ok(answer) = tokio::time::timeout(ANSWER_TIMEOUT, exchange).await else {
+        bail!("el daemon de mterm no contestó en {} s", ANSWER_TIMEOUT.as_secs());
+    };
+    match answer {
         Ok(Some(ServerMsg::Features(list))) => Ok(list),
         Ok(Some(ServerMsg::Rejected { .. })) => Ok(Vec::new()),
         Ok(Some(other)) => bail!("respuesta inesperada del daemon: {other:?}"),
@@ -418,6 +429,17 @@ mod tests {
         apply(&view, ServerMsg::Frame(f));
         let v = view.lock().unwrap();
         assert_eq!(v.panes[&1].styles.get(1), Some(&red));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn un_daemon_que_no_contesta_no_cuelga() {
+        // El otro lado acepta lo que se le manda pero nunca responde.
+        let (client, _server) = tokio::io::duplex(1 << 16);
+        let err = list_sessions(client).await.unwrap_err().to_string();
+        assert!(err.contains("no contestó en"), "{err}");
+        let (client, _server) = tokio::io::duplex(1 << 16);
+        let err = features(client).await.unwrap_err().to_string();
+        assert!(err.contains("no contestó en"), "{err}");
     }
 
     #[tokio::test]
