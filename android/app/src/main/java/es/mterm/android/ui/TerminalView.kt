@@ -371,6 +371,8 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         send(KeyEncoder.key(k, mods, snapshot?.cursorKeysApp == true))
     }
 
+    // Atrás no se intercepta: se devuelve al sistema (lo maneja el BackHandler de Compose).
+    @SuppressLint("GestureBackNavigation")
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val mods = Mods(event.isCtrlPressed, event.isAltPressed, event.isShiftPressed)
         val key = when (keyCode) {
