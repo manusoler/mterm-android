@@ -51,6 +51,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -336,7 +338,14 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
             "Reintentar" to onRetry,
         )
     }
-    Row(Modifier.fillMaxWidth().background(color.copy(alpha = 0.18f)).padding(horizontal = 12.dp, vertical = if (compact) 0.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Fondo de superficie (con un fondo teñido el rojo y el gris no llegaban a 4,5:1) y
+    // una franja del color del estado a la izquierda.
+    Row(
+        Modifier.fillMaxWidth().background(MtermColors.surface)
+            .drawBehind { drawRect(color, size = Size(4.dp.toPx(), size.height)) }
+            .padding(horizontal = 12.dp, vertical = if (compact) 0.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(text, color = color, modifier = Modifier.weight(1f), fontSize = 13.sp, maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
         action?.let { (label, f) ->
             // Con poco alto, un botón más bajo que el mínimo de Material (sigue siendo ancho).
