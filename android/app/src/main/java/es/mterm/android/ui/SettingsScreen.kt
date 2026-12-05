@@ -76,7 +76,9 @@ fun SettingsScreen(nav: Nav) {
                 modifier = Modifier.semantics { contentDescription = "Tamaño de letra de la terminal" },
             )
             // Alto para sus 7 líneas a ese tamaño, más las que se parten con letra grande (y la del sistema).
-            val previewH = with(LocalDensity.current) { (font * 1.3f * 10).sp.toDp() }
+            // El tamaño de la letra pasado a dp antes de multiplicar: la escala de letra de Android 14+
+            // no es lineal y apenas agranda un valor grande.
+            val previewH = with(LocalDensity.current) { font.sp.toDp() } * 1.3f * 10
             TerminalPreview(font, Modifier.fillMaxWidth().height(maxOf(170.dp, previewH)))
             Spacer(Modifier.height(24.dp))
             SectionTitle("Avisos de agentes")
