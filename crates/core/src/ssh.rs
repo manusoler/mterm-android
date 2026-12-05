@@ -190,20 +190,32 @@ impl Remote {
         self.handle.is_closed()
     }
 
-    /// Ejecuta un comando sin terminal y recoge su salida.
+    /// Ejecuta un comando sin terminal y recoge su salida. Con plazo ([`EXEC_TIMEOUT`])
+    /// y tope de salida ([`EXEC_MAX_OUTPUT`]): un servidor que no contesta o que vuelca
+    /// sin fin (un `.bashrc` ruidoso, uno malicioso) no cuelga ni agota la app.
     pub async fn exec(&self, command: &str) -> Result<Output> {
         let mut ch = self.handle.channel_open_session().await.context("abrir canal")?;
-        ch.exec(true, command).await.context("ejecutar")?;
-        let mut out = Output { status: None, stdout: Vec::new(), stderr: Vec::new() };
-        while let Some(msg) = ch.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => out.stdout.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, ext: 1 } => out.stderr.extend_from_slice(&data),
-                ChannelMsg::ExitStatus { exit_status } => out.status = Some(exit_status),
-                _ => {}
+        let run = async {
+            ch.exec(true, command).await.context("ejecutar")?;
+            let mut out = Output { status: None, stdout: Vec::new(), stderr: Vec::new() };
+            while let Some(msg) = ch.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => out.stdout.extend_from_slice(&data),
+                    ChannelMsg::ExtendedData { data, ext: 1 } => out.stderr.extend_from_slice(&data),
+                    ChannelMsg::ExitStatus { exit_status } => out.status = Some(exit_status),
+                    _ => {}
+                }
+                if out.stdout.len() + out.stderr.len() > EXEC_MAX_OUTPUT {
+                    bail!("el servidor devolvió más de {} KB al ejecutar una orden", EXEC_MAX_OUTPUT / 1024);
+                }
             }
+            Ok(out)
+        };
+        let res = tokio::time::timeout(EXEC_TIMEOUT, run).await;
+        if !matches!(res, Ok(Ok(_))) {
+            let _ = ch.close().await;
         }
-        Ok(out)
+        res.map_err(|_| anyhow!("el servidor no contestó en {} s", EXEC_TIMEOUT.as_secs()))?
     }
 
     /// Canal con el protocolo de mterm: `mterm proxy` en el servidor puentea
@@ -227,7 +239,9 @@ impl Remote {
         if out.status != Some(0) {
             return Ok(None);
         }
-        Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()))
+        // Solo la primera línea («mterm 0.1.0»): lo demás no se enseña.
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(Some(text.lines().next().unwrap_or("").trim().chars().take(200).collect()))
     }
 
     /// Añade la línea pública al `authorized_keys` del servidor (si no estaba).
@@ -247,6 +261,11 @@ impl Remote {
 }
 
 const MTERM: &str = "mterm proxy";
+
+/// Plazo de una orden suelta (`mterm --version`, instalar la clave).
+const EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+/// Tope de lo que se guarda de la salida de una orden suelta.
+const EXEC_MAX_OUTPUT: usize = 1 << 20;
 
 /// El script que añade `public_line` a ~/.ssh/authorized_keys si no está ya.
 fn install_key_script(public_line: &str) -> Result<String> {
