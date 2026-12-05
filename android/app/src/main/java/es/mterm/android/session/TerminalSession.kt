@@ -261,6 +261,15 @@ class TerminalSession(
         return End.Closed
     }
 
+    /** Títulos por pane (los manda el daemon de todos los panes de la sesión). */
+    private val titles = HashMap<Int, String?>()
+
+    /** ¿Viene del pane que se ve? En un shell, o antes del primer layout, no hay otro. */
+    private fun fromFocused(o: JSONObject): Boolean {
+        val l = _layout.value ?: return true
+        return isShell || o.optInt("pane") == l.focus
+    }
+
     private fun handle(o: JSONObject): End? {
         when (o.getString("t")) {
             "screen" -> {
@@ -268,15 +277,26 @@ class TerminalSession(
                 if (isShell || pane == _layout.value?.focus || _layout.value == null) _screen.value++
             }
             "layout" -> {
-                _layout.value = Layout.fromJson(o.getJSONObject("layout"))
+                val l = Layout.fromJson(o.getJSONObject("layout"))
+                _layout.value = l
+                // Otro pane enfocado: su título (el último que mandó), no el del anterior.
+                _title.value = titles[l.focus]
                 _screen.value++
             }
             "agents" -> _agents.value = Agent.listFromArray(o.getJSONArray("agents"))
-            "title" -> _title.value = o.optString("title").ifBlank { null }
+            "title" -> {
+                // Llegan los títulos de todos los panes de la sesión: se guarda cada uno y se
+                // enseña el del pane que se ve.
+                val t = o.optString("title").ifBlank { null }
+                if (titles.size > 256) titles.clear() // panes inventados: que no crezca sin fin
+                titles[o.optInt("pane")] = t
+                if (fromFocused(o)) _title.value = t
+            }
             "bell" -> _messages.tryEmit(Message.Bell)
             "notice" -> _messages.tryEmit(Message.Notice(o.optString("text")))
             "notification" -> _messages.tryEmit(Message.Notice(o.optString("body")))
-            "clipboard" -> _messages.tryEmit(Message.Clipboard(o.optString("base64")))
+            // Solo el pane que se está viendo puede escribir en el portapapeles (OSC 52).
+            "clipboard" -> if (fromFocused(o)) _messages.tryEmit(Message.Clipboard(o.optString("base64")))
             "exited" -> if (isShell) return End.ShellExited
             "ended" -> return End.SessionEnded
             "disconnected" -> return End.Lost(if (o.isNull("error")) null else o.optString("error"))
