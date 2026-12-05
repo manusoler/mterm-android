@@ -12,9 +12,10 @@ class Settings(context: Context) {
     /** Tamaño de letra de la terminal, en sp. */
     val fontSize: StateFlow<Float> = _fontSize
 
-    fun setFontSize(sp: Float) {
+    /** [persist] a falso mientras se arrastra un deslizador: se guarda al soltar. */
+    fun setFontSize(sp: Float, persist: Boolean = true) {
         val v = sp.coerceIn(MIN_FONT, MAX_FONT)
-        prefs.edit().putFloat("font_size", v).apply()
+        if (persist) prefs.edit().putFloat("font_size", v).apply()
         _fontSize.value = v
     }
 

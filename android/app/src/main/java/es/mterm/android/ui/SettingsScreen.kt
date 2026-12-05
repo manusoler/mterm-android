@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import es.mterm.android.core.Native
@@ -72,7 +73,8 @@ fun SettingsScreen(nav: Nav) {
             SectionTitle("Tamaño de letra: ${"%.0f".format(font)} sp")
             SupportingText("También se cambia pellizcando la terminal.")
             Slider(
-                font, { app.settings.setFontSize(it) }, valueRange = Settings.MIN_FONT..Settings.MAX_FONT,
+                font, { app.settings.setFontSize(it, persist = false) }, valueRange = Settings.MIN_FONT..Settings.MAX_FONT,
+                onValueChangeFinished = { app.settings.setFontSize(app.settings.fontSize.value) },
                 modifier = Modifier.semantics { contentDescription = "Tamaño de letra de la terminal" },
             )
             // Alto para sus 7 líneas a ese tamaño, más las que se parten con letra grande (y la del sistema).
@@ -89,7 +91,10 @@ fun SettingsScreen(nav: Nav) {
             if (watched > 0) NotificationsOffWarning()
             Spacer(Modifier.height(8.dp))
             Text("Consultar cada ${interval.toInt()} s (si el mterm del servidor no sabe avisar solo)", style = MaterialTheme.typography.bodyMedium)
-            Slider(interval, { interval = it }, valueRange = 10f..300f, modifier = Modifier.semantics { contentDescription = "Cada cuántos segundos consultar los agentes" }, onValueChangeFinished = {
+            Slider(interval, { interval = it }, valueRange = 10f..300f, modifier = Modifier.semantics {
+                contentDescription = "Cada cuántos segundos consultar los agentes"
+                stateDescription = "${interval.toInt()} segundos"
+            }, onValueChangeFinished = {
                 app.settings.watchInterval = interval.toInt()
                 AgentWatchService.sync(context)
             })
