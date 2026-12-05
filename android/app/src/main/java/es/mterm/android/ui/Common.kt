@@ -37,6 +37,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
@@ -101,9 +104,15 @@ fun HostKeyDialog(host: String, fingerprint: String, onAccept: () -> Unit, onCan
             Column {
                 Text("Es la primera vez que te conectas a $host. Comprueba que su huella es esta antes de fiarte:")
                 Spacer(Modifier.height(12.dp))
-                Text(fingerprint, fontFamily = FontFamily.Monospace)
+                // Destacada y copiable, para compararla con la del servidor.
+                SelectionContainer {
+                    Text(fingerprint, fontFamily = FontFamily.Monospace, color = MtermColors.fg, style = MaterialTheme.typography.bodyLarge)
+                }
                 Spacer(Modifier.height(12.dp))
-                Text("En el servidor: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", fontFamily = FontFamily.Monospace)
+                Text("En el servidor:")
+                SelectionContainer {
+                    Text("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
+                }
             }
         },
         confirmButton = { TextButton(onClick = onAccept) { Text("Es correcta, conectar") } },
