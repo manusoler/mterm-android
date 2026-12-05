@@ -71,7 +71,8 @@ val FlushStart = PaddingValues(start = 0.dp, top = 8.dp, end = 12.dp, bottom = 8
 val ScreenMargin = 16.dp
 
 /** Contenido de una pantalla: en horizontal y en tabletas no pasa de 600 dp y queda centrado. */
-fun Modifier.readableWidth(): Modifier = fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 600.dp)
+fun Modifier.readableWidth(): Modifier =
+    fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 600.dp).fillMaxWidth()
 
 fun copyToClipboard(context: Context, label: String, text: String, toast: String = "Copiado") {
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
