@@ -60,6 +60,8 @@ fun KeyScreen(nav: Nav) {
     var version by remember { mutableIntStateOf(0) }
     var line by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(restricted, version) {
         line = withContext(Dispatchers.IO) { runCatching { app.deviceKey.publicLine(restricted) }.getOrElse { "error: ${it.message}" } }
@@ -130,17 +132,20 @@ fun KeyScreen(nav: Nav) {
         )
         "import" -> ImportDialog(onDone = { pem, pass ->
             dialog = null
+            busy = "Importando la clave…"
             scope.launch {
                 val msg = withContext(Dispatchers.IO) {
                     runCatching { app.deviceKey.import(pem, pass) }.fold({ "Clave importada" }, { "No se pudo leer: ${it.message}" })
                 }
                 app.connections.dropAll()
                 version++
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                busy = null
+                result = msg
             }
         }, onCancel = { dialog = null })
         "via" -> ViaServerDialog(app.servers.servers.collectAsState().value, onDone = { via, target ->
             dialog = null
+            busy = "Instalando la clave en ${target.label} a través de ${via.label}…"
             scope.launch {
                 val msg = try {
                     val remote = app.connections.get(via)
@@ -156,10 +161,13 @@ fun KeyScreen(nav: Nav) {
                 } catch (e: MtermException) {
                     "No se pudo: ${e.message}"
                 }
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                busy = null
+                result = msg
             }
         }, onCancel = { dialog = null })
     }
+    busy?.let { BusyDialog(it) }
+    result?.let { ResultDialog(it) { result = null } }
 }
 
 /** Comillas simples de shell. */

@@ -73,6 +73,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
     var accept by remember { mutableStateOf<String?>(null) }
     var askSession by remember { mutableStateOf(false) }
     var askPassword by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(reload) {
@@ -173,6 +175,7 @@ fun ServerHomeScreen(nav: Nav, id: String) {
             help = "Se usa una sola vez para añadir la clave a authorized_keys; no se guarda.",
             onDone = { pw ->
                 askPassword = false
+                busy = "Instalando la clave en ${server.label}…"
                 scope.launch {
                     val msg = try {
                         val r = app.connections.withPassword(server, pw, accept)
@@ -184,12 +187,15 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                     } catch (e: MtermException) {
                         if (e.kind == "auth") "Contraseña rechazada (o el servidor no admite contraseñas)" else e.message
                     }
-                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    busy = null
+                    result = msg
                 }
             },
             onCancel = { askPassword = false },
         )
     }
+    busy?.let { BusyDialog(it) }
+    result?.let { ResultDialog(it) { result = null } }
 }
 
 @Composable

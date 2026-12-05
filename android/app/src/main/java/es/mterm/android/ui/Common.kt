@@ -22,6 +22,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -171,4 +176,29 @@ fun NotificationsOffWarning() {
             runCatching { context.startActivity(intent) }
         }) { Text("Activar las notificaciones") }
     }
+}
+
+/**
+ * Algo que tarda unos segundos (instalar o importar la clave): se ve que está en
+ * marcha y no se puede repetir mientras tanto.
+ */
+@Composable
+fun BusyDialog(text: String) {
+    AlertDialog(
+        onDismissRequest = {},
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                Spacer(Modifier.width(16.dp))
+                Text(text)
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+/** El resultado de una de esas operaciones, para leerlo con calma (un Toast se pierde). */
+@Composable
+fun ResultDialog(text: String, onClose: () -> Unit) {
+    AlertDialog(onDismissRequest = onClose, text = { Text(text) }, confirmButton = { TextButton(onClick = onClose) { Text("Aceptar") } })
 }
