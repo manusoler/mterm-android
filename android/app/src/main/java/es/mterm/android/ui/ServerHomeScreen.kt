@@ -254,7 +254,8 @@ private fun ReadyContent(
         }
         if (s.agents.isNotEmpty()) {
             item { Section("Agentes") }
-            items(s.agents, key = { "a${it.session}/${it.pane}" }) { a ->
+            // distinctBy: una clave repetida (daemon roto o malicioso) cerraría la app.
+            items(s.agents.distinctBy { "a${it.session}/${it.pane}" }, key = { "a${it.session}/${it.pane}" }) { a ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onAgent(a) }, colors = mtermCardColors()) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(a.icon, color = agentColor(a.state), style = MaterialTheme.typography.titleLarge)
@@ -271,7 +272,7 @@ private fun ReadyContent(
         if (s.version != null) {
             item { Section("Sesiones") }
             if (s.sessions.isEmpty()) item { SupportingText("Ninguna todavía: crea una con «Nueva sesión».") }
-            items(s.sessions, key = { "s${it.name}" }) { ses ->
+            items(s.sessions.distinctBy { it.name }, key = { "s${it.name}" }) { ses ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onSession(ses.name) }, colors = mtermCardColors()) {
                     Column(Modifier.padding(14.dp)) {
                         Text(ses.name, style = MaterialTheme.typography.titleMedium)
