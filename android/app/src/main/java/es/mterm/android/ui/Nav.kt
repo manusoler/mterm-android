@@ -23,6 +23,13 @@ class Nav {
 
     fun push(s: Screen) {
         stack.add(s)
+        syncTop()
+    }
+
+    /** Solo la terminal de arriba se marca activa ante el daemon (las tapadas no están a la vista). */
+    private fun syncTop() {
+        val last = stack.lastOrNull()
+        stack.forEach { if (it is Screen.Terminal) it.session.setOnTop(it === last) }
     }
 
     /** `false` si ya estamos en la raíz. */
@@ -30,6 +37,7 @@ class Nav {
         if (stack.size <= 1) return false
         val s = stack.removeAt(stack.lastIndex)
         if (s is Screen.Terminal) s.session.close()
+        syncTop()
         return true
     }
 
@@ -47,6 +55,7 @@ class Nav {
         if (i != stack.lastIndex) {
             stack.removeAt(i)
             stack.add(s)
+            syncTop()
         }
         return s.session
     }

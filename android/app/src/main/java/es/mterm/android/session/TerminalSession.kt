@@ -92,9 +92,18 @@ class TerminalSession(
     private val sizeKnown = CompletableDeferred<Unit>()
     private val kick = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
+    /** Arriba de la pila de pantallas: una terminal tapada por otra no cuenta como mirando. */
+    @Volatile private var onTop = true
     private val onForeground: (Boolean) -> Unit = { fg ->
-        conn?.let { c -> scope.launch { runCatching { c.setActive(fg) } } }
+        conn?.let { c -> scope.launch { runCatching { c.setActive(fg && onTop) } } }
         if (fg) kick.trySend(Unit)
+    }
+
+    /** La llama [es.mterm.android.ui.Nav] cuando la terminal queda tapada o vuelve a estar arriba. */
+    fun setOnTop(top: Boolean) {
+        if (onTop == top) return
+        onTop = top
+        conn?.let { c -> scope.launch { runCatching { c.setActive(top && Foreground.value) } } }
     }
 
     val isShell: Boolean get() = target is Target.Shell
@@ -195,7 +204,7 @@ class TerminalSession(
                 everConnected = true
                 attempt = 0
                 _status.value = Status.Connected
-                runCatching { c.setActive(Foreground.value) }
+                runCatching { c.setActive(Foreground.value && onTop) }
                 size?.let { (c2, r2) -> if (c2 != cols || r2 != rows) c.resize(c2, r2) }
                 focusPane?.let { c.command("pane.focus_id $it"); focusPane = null }
                 val end = pollLoop(c)
