@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,6 +39,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -219,6 +221,19 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
     )
 }
 
+/** Opción de radio: toda la fila es el objetivo (un solo elemento para TalkBack). */
+@Composable
+private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected, onClick = null)
+        Spacer(Modifier.width(12.dp))
+        Text(label)
+    }
+}
+
 @Composable
 private fun ViaServerDialog(servers: List<Server>, onDone: (Server, Server) -> Unit, onCancel: () -> Unit) {
     var via by remember { mutableStateOf<Server?>(null) }
@@ -236,9 +251,14 @@ private fun ViaServerDialog(servers: List<Server>, onDone: (Server, Server) -> U
                     return@Column
                 }
                 Text("A (ya entra el móvil):", style = MaterialTheme.typography.titleSmall)
-                servers.forEach { s -> DropdownMenuItem(text = { Text(s.label) }, onClick = { via = s }, leadingIcon = { RadioButton(via == s, { via = s }) }) }
+                Column(Modifier.selectableGroup()) {
+                    // Si B era el nuevo A, B desaparece de su lista: se vacía en vez de quedar elegido y oculto.
+                    servers.forEach { s -> RadioRow(s.label, via == s) { via = s; if (target == s) target = null } }
+                }
                 Text("B (instalar aquí):", style = MaterialTheme.typography.titleSmall)
-                servers.filter { it != via }.forEach { s -> DropdownMenuItem(text = { Text(s.label) }, onClick = { target = s }, leadingIcon = { RadioButton(target == s, { target = s }) }) }
+                Column(Modifier.selectableGroup()) {
+                    servers.filter { it != via }.forEach { s -> RadioRow(s.label, target == s) { target = s } }
+                }
             }
         },
         confirmButton = {
