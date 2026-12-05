@@ -164,12 +164,18 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         }
     }
     LaunchedEffect(session) {
-        session.messages.collect { m ->
-            when (m) {
-                is TerminalSession.Message.Notice -> Toast.makeText(context, m.text, Toast.LENGTH_SHORT).show()
-                TerminalSession.Message.Bell -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                is TerminalSession.Message.Clipboard -> runCatching {
-                    copyToClipboard(context, "mterm", String(Base64.decode(m.base64, Base64.DEFAULT)), "El programa copió al portapapeles")
+        // Solo con la terminal a la vista: un programa del servidor (OSC 52) no puede
+        // cambiar el portapapeles mientras se usa otra app. Lo que llega en segundo
+        // plano se pierde a propósito (el flujo no guarda mensajes).
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            session.messages.collect { m ->
+                when (m) {
+                    is TerminalSession.Message.Notice -> Toast.makeText(context, m.text, Toast.LENGTH_SHORT).show()
+                    TerminalSession.Message.Bell -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    // Tope de tamaño antes de decodificar (base64 de ~1 MB).
+                    is TerminalSession.Message.Clipboard -> if (m.base64.length <= MAX_CLIPBOARD_B64) runCatching {
+                        copyToClipboard(context, "mterm", String(Base64.decode(m.base64, Base64.DEFAULT)), "El programa copió al portapapeles")
+                    }
                 }
             }
         }
@@ -468,6 +474,9 @@ private data class PaletteEntry(
     /** Grupo con el que sale en la paleta (subtítulo y separador). */
     val group: String = "",
 )
+
+/** Lo más que se acepta de un programa para el portapapeles (OSC 52), en base64. */
+private const val MAX_CLIPBOARD_B64 = 1_400_000
 
 private val PALETTE = listOf(
     PaletteEntry("Pegar", "paste", mtermOnly = false, group = "Texto"),
