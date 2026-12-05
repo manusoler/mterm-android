@@ -268,7 +268,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     TextButton(onClick = { showMenu = false; showText = session.screenText() }) { Text("Seleccionar texto…") }
                 }
             },
-            confirmButton = {},
+            confirmButton = { TextButton(onClick = { showMenu = false }) { Text("Cancelar") } },
         )
     }
     showText?.let { text ->
@@ -292,6 +292,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 when {
                     e.command == "paste" -> paste()
                     e.command == "copy" -> copyToClipboard(context, "pantalla", session.screenText())
+                    e.command == "select" -> showText = session.screenText()
                     e.command == "font+" -> app.settings.setFontSize(fontSize + 1)
                     e.command == "font-" -> app.settings.setFontSize(fontSize - 1)
                     e.argLabel != null -> prompt = e
@@ -447,6 +448,7 @@ private data class PaletteEntry(
 private val PALETTE = listOf(
     PaletteEntry("Pegar", "paste", mtermOnly = false),
     PaletteEntry("Copiar toda la pantalla", "copy", mtermOnly = false),
+    PaletteEntry("Seleccionar texto…", "select", mtermOnly = false),
     PaletteEntry("Letra más grande", "font+", mtermOnly = false),
     PaletteEntry("Letra más pequeña", "font-", mtermOnly = false),
     PaletteEntry("Agente que te necesita", "agent.attention"),
