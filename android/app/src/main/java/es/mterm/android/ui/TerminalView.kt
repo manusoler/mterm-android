@@ -49,6 +49,8 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
     private val bgPaint = Paint()
     private var cellW = 1f
+    /** Margen a izquierda y derecha: el primer carácter no toca el borde (ni las esquinas curvas). */
+    private val padX = 4 * resources.displayMetrics.density
     private var cellH = 1f
     private var baseline = 0f
     private var fontSp = 13f
@@ -83,7 +85,7 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
 
     private fun reportSize(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
-        callbacks.onGridSize(max(1, (w / cellW).toInt()), max(1, (h / cellH).toInt()))
+        callbacks.onGridSize(max(1, ((w - 2 * padX) / cellW).toInt()), max(1, (h / cellH).toInt()))
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = reportSize(w, h)
@@ -96,6 +98,7 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         canvas.clipRect(0, 0, width, height)
         bgPaint.color = defaultBg
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        canvas.translate(padX, 0f)
         snapshot?.let { drawSnapshot(canvas, it) }
         canvas.restore()
     }
