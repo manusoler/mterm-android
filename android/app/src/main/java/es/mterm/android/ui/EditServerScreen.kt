@@ -46,7 +46,8 @@ import es.mterm.android.service.AgentWatchService
 fun EditServerScreen(nav: Nav, id: String?) {
     val app = MtermApp.instance
     val context = LocalContext.current
-    val existing = id?.let { app.servers.get(it) }
+    // Recordado: al borrar, la pantalla sigue a la vista durante la transición de salida.
+    val existing = remember(id) { id?.let { app.servers.get(it) } }
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var host by remember { mutableStateOf(existing?.host ?: "") }
     var port by remember { mutableStateOf((existing?.port ?: 22).toString()) }

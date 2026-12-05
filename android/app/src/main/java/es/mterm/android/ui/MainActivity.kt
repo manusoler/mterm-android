@@ -2,6 +2,13 @@ package es.mterm.android.ui
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -25,8 +32,21 @@ class MainActivity : ComponentActivity() {
             MtermTheme {
                 Surface(Modifier.fillMaxSize()) {
                     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
-                    Box(Modifier.fillMaxSize()) {
-                        when (val s = nav.top) {
+                    // Avanzar entra por la derecha y volver, por la izquierda: corto, para que se note
+                    // la dirección sin hacer esperar.
+                    AnimatedContent(
+                        targetState = nav.top to nav.stack.size,
+                        transitionSpec = {
+                            val forward = targetState.second >= initialState.second
+                            val dir = if (forward) 1 else -1
+                            (slideInHorizontally(tween(200)) { dir * it / 6 } + fadeIn(tween(200)))
+                                .togetherWith(slideOutHorizontally(tween(200)) { -dir * it / 6 } + fadeOut(tween(150)))
+                        },
+                        contentKey = { it.first },
+                        modifier = Modifier.fillMaxSize(),
+                        label = "pantalla",
+                    ) { (top, _) ->
+                        when (val s = top) {
                             Screen.Servers -> ServersScreen(nav)
                             is Screen.EditServer -> EditServerScreen(nav, s.id)
                             is Screen.ServerHome -> ServerHomeScreen(nav, s.id)

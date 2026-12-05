@@ -73,7 +73,8 @@ private sealed interface HomeState {
 fun ServerHomeScreen(nav: Nav, id: String) {
     val app = MtermApp.instance
     val context = LocalContext.current
-    val server = app.servers.get(id) ?: run { nav.pop(); return }
+    // Borrado: volver (una vez; durante la transición de salida esta pantalla aún se compone).
+    val server = app.servers.get(id) ?: run { if ((nav.top as? Screen.ServerHome)?.id == id) nav.pop(); return }
     var state by remember { mutableStateOf<HomeState>(HomeState.Loading) }
     var reload by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
