@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -359,10 +360,13 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
 private fun Chip(text: String, selected: Boolean, color: Color? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Box(
         Modifier.padding(horizontal = 2.dp)
+            // Ancho mínimo de dedo: las flechas de pane eran de 30 dp.
+            .widthIn(min = 48.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(if (selected) MtermColors.accent.copy(alpha = 0.25f) else MtermColors.surface)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(text, fontSize = 13.sp, color = color ?: if (selected) MtermColors.fg else MtermColors.muted, maxLines = 1)
     }
@@ -385,6 +389,8 @@ private fun ExtraKeys(
         Box(
             Modifier.padding(2.dp)
                 .then(if (desc != null) Modifier.semantics { contentDescription = desc } else Modifier)
+                // Todas iguales y de dedo: las flechas medían 35-40 dp según el glifo.
+                .widthIn(min = 48.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(
                     when (active) {
