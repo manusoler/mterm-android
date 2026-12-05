@@ -24,6 +24,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -71,6 +72,7 @@ fun ServerHomeScreen(nav: Nav, id: String) {
     val server = app.servers.get(id) ?: run { nav.pop(); return }
     var state by remember { mutableStateOf<HomeState>(HomeState.Loading) }
     var reload by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
     var accept by remember { mutableStateOf<String?>(null) }
     var askSession by remember { mutableStateOf(false) }
     var askPassword by remember { mutableStateOf(false) }
@@ -79,7 +81,7 @@ fun ServerHomeScreen(nav: Nav, id: String) {
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(reload) {
-        if (state !is HomeState.Ready) state = HomeState.Loading
+        if (state !is HomeState.Ready) state = HomeState.Loading else refreshing = true
         state = try {
             // Recién salidos de una terminal: que no cuente como cliente conectado.
             TerminalSession.awaitClosed()
@@ -114,6 +116,7 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                 }
             }
         }
+        refreshing = false
     }
 
     Scaffold(topBar = {
@@ -122,6 +125,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
         }
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
+            // Recargando con la lista a la vista: una barra fina, sin tapar nada.
+            if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = MtermColors.accent)
             when (val s = state) {
                 HomeState.Loading -> Centered {
                     CircularProgressIndicator()
