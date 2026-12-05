@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -524,8 +526,10 @@ private fun ExtraKeys(
                         stateDescription = when (active) { 2 -> "fijo"; 1 -> "activo para la próxima tecla"; else -> "desactivado" }
                     } else Modifier,
                 )
-                // Todas iguales y de dedo: las flechas medían 35-40 dp según el glifo.
+                // Todas iguales y de dedo: las flechas medían 35-40 dp según el glifo. Y todas
+                // de la altura de la fila, que con letra grande el texto crece y los iconos no.
                 .widthIn(min = 48.dp)
+                .fillMaxHeight()
                 .clip(RoundedCornerShape(6.dp))
                 .background(
                     when (active) {
@@ -545,7 +549,7 @@ private fun ExtraKeys(
     }
     Column(Modifier.fillMaxWidth().background(MtermColors.bg)) {
         HorizontalDivider(color = MtermColors.surface)
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(2.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).height(IntrinsicSize.Min).padding(2.dp)) {
             onMenu?.let { K("⋮", desc = "Comandos", onClick = it) }
             if (waiting > 0) K("⚠$waiting", desc = needYou(waiting), onClick = onAttention)
             K("Esc") { onKey(Key.ESC) }
