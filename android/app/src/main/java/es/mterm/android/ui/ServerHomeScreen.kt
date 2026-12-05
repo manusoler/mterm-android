@@ -1,6 +1,7 @@
 package es.mterm.android.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -232,14 +233,14 @@ private fun ReadyContent(
             Text(s.version ?: "Sin mterm: solo shell SSH (las sesiones no sobreviven a desconexiones)", color = MtermColors.muted)
             s.warning?.let { Text(it, color = MtermColors.yellow) }
             Spacer(Modifier.height(12.dp))
-            Row {
+            // Con letra grande los botones bajan a otra línea en vez de partir su texto.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (s.version != null) {
                     Button(onClick = onNewSession) {
                         Icon(Icons.Default.Add, null)
                         Spacer(Modifier.width(4.dp))
                         Text("Nueva sesión")
                     }
-                    Spacer(Modifier.width(8.dp))
                 }
                 OutlinedButton(onClick = onShell) {
                     Icon(Icons.Default.Terminal, null)

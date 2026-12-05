@@ -2,6 +2,7 @@ package es.mterm.android.ui
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -95,17 +96,19 @@ fun KeyScreen(nav: Nav) {
             val l = line ?: ""
             // Mientras se calcula o si no se pudo leer la clave, no hay nada que copiar ni instalar.
             val ok = line != null && !l.startsWith("error:")
-            Button(onClick = { copyToClipboard(context, "clave", l) }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Copiar la línea") }
-            OutlinedButton(enabled = ok, onClick = { copyToClipboard(context, "comando", Native.installCommand(l), "Comando copiado: pégalo en una shell del servidor") }, modifier = Modifier.fillMaxWidth()) {
-                Text("Copiar el comando que la instala")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { copyToClipboard(context, "clave", l) }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Copiar la línea") }
+                OutlinedButton(enabled = ok, onClick = { copyToClipboard(context, "comando", Native.installCommand(l), "Comando copiado: pégalo en una shell del servidor") }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Copiar el comando que la instala")
+                }
+                OutlinedButton(enabled = ok, onClick = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, "Clave SSH de mterm-android")
+                        .putExtra(Intent.EXTRA_TEXT, "$l\n\nPara instalarla en el servidor:\n${Native.installCommand(l)}\n")
+                    context.startActivity(Intent.createChooser(send, "Enviar la clave"))
+                }, modifier = Modifier.fillMaxWidth()) { Text("Compartir (correo, KDE Connect…)") }
+                OutlinedButton(onClick = { dialog = "via" }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Instalarla a través de otro servidor…") }
             }
-            OutlinedButton(enabled = ok, onClick = {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "Clave SSH de mterm-android")
-                    .putExtra(Intent.EXTRA_TEXT, "$l\n\nPara instalarla en el servidor:\n${Native.installCommand(l)}\n")
-                context.startActivity(Intent.createChooser(send, "Enviar la clave"))
-            }, modifier = Modifier.fillMaxWidth()) { Text("Compartir (correo, KDE Connect…)") }
-            OutlinedButton(onClick = { dialog = "via" }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Instalarla a través de otro servidor…") }
 
             Spacer(Modifier.height(24.dp))
             HorizontalDivider()
