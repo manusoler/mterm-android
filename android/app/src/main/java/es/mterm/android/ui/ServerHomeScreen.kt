@@ -34,6 +34,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,14 +71,20 @@ private sealed interface HomeState {
     data class Ready(val version: String?, val sessions: List<SessionInfo>, val agents: List<Agent>, val warning: String? = null) : HomeState
 }
 
+/** Última página cargada de cada servidor: al volver se ve al momento y se refresca encima. */
+private val lastHome = HashMap<String, HomeState.Ready>()
+
 @Composable
 fun ServerHomeScreen(nav: Nav, id: String) {
     val app = MtermApp.instance
     val context = LocalContext.current
     // Borrado: volver (una vez; durante la transición de salida esta pantalla aún se compone).
     val server = app.servers.get(id) ?: run { if ((nav.top as? Screen.ServerHome)?.id == id) nav.pop(); return }
-    var state by remember { mutableStateOf<HomeState>(HomeState.Loading) }
+    var state by remember { mutableStateOf<HomeState>(lastHome[id] ?: HomeState.Loading) }
     var reload by remember { mutableIntStateOf(0) }
+    // Al volver a la app (otra app, pantalla apagada) las sesiones y agentes pueden haber cambiado.
+    var resumedOnce by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (resumedOnce) reload++ else resumedOnce = true }
     var refreshing by remember { mutableStateOf(false) }
     var accept by remember { mutableStateOf<String?>(null) }
     var askSession by remember { mutableStateOf(false) }
@@ -121,6 +129,7 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                 }
             }
         }
+        (state as? HomeState.Ready)?.let { lastHome[id] = it } ?: lastHome.remove(id)
         refreshing = false
     }
 
