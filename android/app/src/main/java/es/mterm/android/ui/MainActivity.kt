@@ -1,6 +1,7 @@
 package es.mterm.android.ui
 
 import android.content.Intent
+import android.content.res.Configuration
 import androidx.core.content.edit
 import android.os.Bundle
 import androidx.compose.animation.core.tween
@@ -27,12 +28,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // El tema de la app es siempre oscuro: iconos claros en las barras aunque el sistema
-        // esté en tema claro (con `auto` salían oscuros sobre el fondo oscuro).
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
+        applySystemBars()
         current = this
         setContent {
             MtermTheme {
@@ -69,6 +65,34 @@ class MainActivity : ComponentActivity() {
         // entrega otra vez, ya se atendió la primera vez).
         val saved = savedInstanceState?.getStringArrayList(STATE_NAV)
         if (saved != null) nav.restore(saved) else handleIntent(intent)
+    }
+
+    /**
+     * El tema de la app es siempre oscuro: iconos claros en la barra de estado aunque el sistema
+     * esté en tema claro (con `auto` salían oscuros sobre el fondo oscuro). La de 3 botones, en
+     * cambio, sigue al tema del sistema: en el emulador API 35 sus iconos salen oscuros con el
+     * sistema en claro pida lo que pida la app (1,6:1 sobre nuestro fondo), así que en claro
+     * lleva el velo claro del sistema (7,7:1) y en oscuro, transparente (9,7:1). Se vuelve a
+     * aplicar al cambiar el tema del sistema: la actividad no se recrea (`configChanges`
+     * incluye `uiMode`).
+     */
+    private fun applySystemBars() {
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = if (night) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                // En API 35 la app no puede dar color a la barra: el fondo claro es el velo de
+                // contraste del sistema, que `auto` deja activado.
+                SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+        )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applySystemBars()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
