@@ -126,7 +126,7 @@ fun KeyScreen(nav: Nav) {
                         app.connections.dropAll()
                         version++
                     }
-                }) { Text("Generar") }
+                }) { Text("Generar", color = MtermColors.red) }
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancelar") } },
         )

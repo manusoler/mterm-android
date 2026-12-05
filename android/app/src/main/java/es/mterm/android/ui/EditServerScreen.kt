@@ -128,7 +128,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
                     app.servers.delete(existing.id)
                     AgentWatchService.sync(context)
                     nav.pop()
-                }) { Text("Borrar") }
+                }) { Text("Borrar", color = MtermColors.red) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
         )
