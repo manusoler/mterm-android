@@ -75,7 +75,10 @@ fun SettingsScreen(nav: Nav) {
             Slider(
                 font, { app.settings.setFontSize(it, persist = false) }, valueRange = Settings.MIN_FONT..Settings.MAX_FONT,
                 onValueChangeFinished = { app.settings.setFontSize(app.settings.fontSize.value) },
-                modifier = Modifier.semantics { contentDescription = "Tamaño de letra de la terminal" },
+                modifier = Modifier.semantics {
+                    contentDescription = "Tamaño de letra de la terminal"
+                    stateDescription = "${"%.0f".format(font)} sp"
+                },
             )
             // Alto para sus 7 líneas a ese tamaño, más las que se parten con letra grande (y la del sistema).
             // El tamaño de la letra pasado a dp antes de multiplicar: la escala de letra de Android 14+
