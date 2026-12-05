@@ -100,7 +100,12 @@ fun EditServerScreen(nav: Nav, id: String?) {
                 enabled = valid,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    app.servers.upsert(Server(existing?.id ?: "", name.trim(), host, port.toInt(), user, notify))
+                    val saved = Server(existing?.id ?: "", name.trim(), host, port.toInt(), user, notify)
+                    // Otro destino: la conexión abierta apunta al de antes.
+                    if (existing != null && (existing.host != saved.host || existing.port != saved.port || existing.user != saved.user)) {
+                        app.connections.drop(existing.id)
+                    }
+                    app.servers.upsert(saved)
                     AgentWatchService.sync(context)
                     nav.pop()
                 },
