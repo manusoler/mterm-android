@@ -221,8 +221,12 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             if (singlePane) {
                 // Solo llega el pane enfocado: moverse por los splits por dirección.
                 Text("pane:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
-                for ((arrow, dir) in listOf("←" to "left", "↓" to "down", "↑" to "up", "→" to "right")) {
-                    Chip(arrow, selected = false, onClick = { session.command("pane.focus $dir") })
+                // Flechas dobles: que no se confundan con las de cursor de la fila de teclas.
+                for ((arrow, dir, words) in listOf(
+                    Triple("⇐", "left", "la izquierda"), Triple("⇓", "down", "abajo"),
+                    Triple("⇑", "up", "arriba"), Triple("⇒", "right", "la derecha"),
+                )) {
+                    Chip(arrow, selected = false, desc = "Pane de $words", onClick = { session.command("pane.focus $dir") })
                 }
             } else if (l.panes.size > 1) {
                 Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
