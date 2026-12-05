@@ -24,7 +24,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -159,6 +162,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                     Text(s.message, fontFamily = FontFamily.Monospace, color = MtermColors.muted, fontSize = 12.sp)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { reload++ }) { Text("Reintentar") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { nav.push(Screen.EditServer(server.id)) }) { Text("Editar servidor") }
                 }
                 is HomeState.Ready -> ReadyContent(
                     s,
@@ -209,7 +214,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        content()
+        // Los textos de varias líneas, centrados como el resto.
+        ProvideTextStyle(LocalTextStyle.current.copy(textAlign = TextAlign.Center)) { content() }
     }
 }
 
