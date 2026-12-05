@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -231,7 +235,9 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 LazyRow(Modifier.weight(1f), state = rowState, verticalAlignment = Alignment.CenterVertically) {
                     itemsIndexed(l.tabs) { i, tab ->
                         Chip(
-                            text = "${i + 1} ${tab.title}".trim(),
+                            // Número, glifo y título: «1 ⚠ manu@…», que «⚠ 1» ya es la cuenta de agentes.
+                            prefix = "${i + 1}",
+                            text = tab.title,
                             lead = agentIcon(tab.agent).ifEmpty { null },
                             selected = tab.active,
                             color = if (tab.agent != null) agentColor(tab.agent) else null,
@@ -246,7 +252,6 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                             },
                         )
                     }
-                    item { IconButton(onClick = { session.command("tab.new") }) { Icon(Icons.Default.Add, "Nueva pestaña") } }
                     if (!singlePane && l.panes.size > 1) {
                         item { Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp)) }
                         itemsIndexed(l.panes.sortedWith(compareBy({ it.y }, { it.x }))) { i, p ->
@@ -254,15 +259,26 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                         }
                     }
                 }
+                // Fijo a la derecha, fuera del scroll: siempre a la vista y de 48 dp.
+                IconButton(onClick = { session.command("tab.new") }) { Icon(Icons.Default.Add, "Nueva pestaña") }
                 if (singlePane) {
-                    // Solo llega el pane enfocado: moverse por los splits por dirección. Fijas a la
-                    // derecha (no se van con el scroll de las pestañas) y con flechas de brújula en
-                    // color, distintas de las de cursor de la fila de teclas.
-                    for ((icon, dir, words) in listOf(
-                        Triple(Icons.Default.West, "left", "la izquierda"), Triple(Icons.Default.South, "down", "abajo"),
-                        Triple(Icons.Default.North, "up", "arriba"), Triple(Icons.Default.East, "right", "la derecha"),
-                    )) {
-                        Chip("", selected = false, color = MtermColors.accent, icon = icon, desc = "Pane de $words", onClick = { session.command("pane.focus $dir") })
+                    // Solo llega el pane enfocado: moverse por los splits por dirección. Un solo
+                    // botón que despliega las cuatro, para no quitarle media fila a las pestañas.
+                    var paneMenu by remember { mutableStateOf(false) }
+                    Box {
+                        Chip("", selected = paneMenu, color = MtermColors.accent, icon = Icons.Default.OpenWith, desc = "Cambiar de pane", onClick = { paneMenu = true })
+                        DropdownMenu(expanded = paneMenu, onDismissRequest = { paneMenu = false }) {
+                            for ((icon, dir, words) in listOf(
+                                Triple(Icons.Default.West, "left", "a la izquierda"), Triple(Icons.Default.South, "down", "abajo"),
+                                Triple(Icons.Default.North, "up", "arriba"), Triple(Icons.Default.East, "right", "a la derecha"),
+                            )) {
+                                DropdownMenuItem(
+                                    text = { Text("Pane de $words") },
+                                    leadingIcon = { Icon(icon, null, tint = MtermColors.accent) },
+                                    onClick = { paneMenu = false; session.command("pane.focus $dir") },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -432,6 +448,8 @@ private fun Chip(
     desc: String? = null,
     /** Glifo de estado delante del texto, en [color]. */
     lead: String? = null,
+    /** Delante del glifo (el número de pestaña), en el color del texto. */
+    prefix: String? = null,
     icon: ImageVector? = null,
     maxWidth: Dp = Dp.Unspecified,
     onClick: () -> Unit,
@@ -444,14 +462,21 @@ private fun Chip(
                 if (role != null) { this.role = role; this.selected = selected }
                 if (desc != null) contentDescription = desc
             }
-            // Ancho mínimo de dedo; máximo para que un título largo no se coma la fila.
+            // Ancho mínimo de dedo; máximo para que un título largo no se coma la fila. El área
+            // que se pulsa mide 48 dp de alto aunque la píldora que se ve sea más baja.
             .widthIn(min = 48.dp, max = maxWidth)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) MtermColors.accent.copy(alpha = 0.25f) else MtermColors.surface)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .heightIn(min = 48.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
+      Box(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) MtermColors.accent.copy(alpha = 0.25f) else MtermColors.surface)
+            .widthIn(min = 48.dp, max = maxWidth)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+      ) {
         if (icon != null) {
             Icon(icon, null, tint = color ?: MtermColors.fg, modifier = Modifier.size(20.dp))
         } else {
@@ -459,11 +484,20 @@ private fun Chip(
             // fondo de selección) y el estado lo dice el glifo.
             val textColor = if (selected) MtermColors.fg else color ?: MtermColors.muted
             val label = buildAnnotatedString {
-                if (lead != null) withStyle(SpanStyle(color = color ?: textColor)) { append("$lead ") }
-                append(text)
+                // Separadas por espacios, sin dejar uno colgando si el título está vacío.
+                if (prefix != null) append(prefix)
+                if (lead != null) {
+                    if (length > 0) append(" ")
+                    withStyle(SpanStyle(color = color ?: textColor)) { append(lead) }
+                }
+                if (text.isNotEmpty()) {
+                    if (length > 0) append(" ")
+                    append(text)
+                }
             }
             Text(label, fontSize = 13.sp, color = textColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+      }
     }
 }
 
