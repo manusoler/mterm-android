@@ -495,7 +495,7 @@ private fun Palette(shell: Boolean, onPick: (PaletteEntry) -> Unit, onDismiss: (
             LazyColumn {
                 PALETTE.filter { !shell || !it.mtermOnly }.groupBy { it.group }.entries.forEachIndexed { gi, (group, entries) ->
                     item(key = "g$group") {
-                        if (gi > 0) HorizontalDivider(Modifier.padding(top = 4.dp), color = MtermColors.surface)
+                        if (gi > 0) HorizontalDivider(Modifier.padding(top = 4.dp), color = MtermColors.muted.copy(alpha = 0.35f))
                         Text(
                             group, style = MaterialTheme.typography.labelMedium, color = MtermColors.accent,
                             modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp).semantics { heading() },
