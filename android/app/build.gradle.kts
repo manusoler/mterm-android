@@ -61,6 +61,9 @@ val cargoBuild by tasks.registering(Exec::class) {
         "-o", file("src/main/jniLibs").path, "build", "-p", "mterm-jni", "--release",
     )
     inputs.dir(File(rustRoot, "crates"))
+    // El perfil de compilación (opt-level, LTO) y las versiones también cambian el .so.
+    inputs.file(File(rustRoot, "Cargo.toml"))
+    inputs.file(File(rustRoot, "Cargo.lock"))
     inputs.dir(File(rustRoot, "../mterm/crates/protocol/src"))
     inputs.dir(File(rustRoot, "../mterm/crates/vt/src"))
     outputs.dir(file("src/main/jniLibs"))

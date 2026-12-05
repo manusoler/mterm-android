@@ -10,3 +10,35 @@ edition = "2024"
 lto = true
 codegen-units = 1
 strip = true
+
+# Las dependencias, optimizadas para tamaño (el .so va en la APK); las que mueven cada byte
+# de la sesión (emulación VT, protocolo, compresión y cifrado), a toda velocidad. El propio
+# núcleo sigue en 3: con LTO marca el nivel del enlace final.
+[profile.release.package."*"]
+opt-level = "s"
+[profile.release.package.vt]
+opt-level = 3
+[profile.release.package.vte]
+opt-level = 3
+[profile.release.package.protocol]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.aes]
+opt-level = 3
+[profile.release.package.aes-gcm]
+opt-level = 3
+[profile.release.package.ctr]
+opt-level = 3
+[profile.release.package.ghash]
+opt-level = 3
+[profile.release.package.chacha20]
+opt-level = 3
+[profile.release.package.poly1305]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+[profile.release.package.ring]
+opt-level = 3
