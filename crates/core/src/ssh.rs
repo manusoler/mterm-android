@@ -233,13 +233,7 @@ impl Remote {
     /// Añade la línea pública al `authorized_keys` del servidor (si no estaba).
     /// Pensado para la primera conexión, con contraseña.
     pub async fn install_key(&self, public_line: &str) -> Result<()> {
-        if public_line.contains('\'') || public_line.contains('\n') {
-            bail!("clave pública con caracteres no válidos");
-        }
-        let script = format!(
-            "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && \
-             (grep -qxF '{public_line}' ~/.ssh/authorized_keys || echo '{public_line}' >> ~/.ssh/authorized_keys)"
-        );
+        let script = install_key_script(public_line)?;
         let out = self.exec(&script).await?;
         if out.status != Some(0) {
             bail!("no se pudo instalar la clave: {}", String::from_utf8_lossy(&out.stderr).trim());
@@ -253,6 +247,26 @@ impl Remote {
 }
 
 const MTERM: &str = "mterm proxy";
+
+/// El script que añade `public_line` a ~/.ssh/authorized_keys si no está ya.
+fn install_key_script(public_line: &str) -> Result<String> {
+    // Una línea: un salto partiría la entrada de authorized_keys. El resto (también
+    // un apóstrofo en el comentario, «manu's portátil») va entre comillas de shell.
+    if public_line.contains(['\n', '\r']) {
+        bail!("clave pública con caracteres no válidos");
+    }
+    let line = shell_quote(public_line);
+    let script = format!(
+        "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && \
+         (grep -qxF -- {line} ~/.ssh/authorized_keys || printf '%s\\n' {line} >> ~/.ssh/authorized_keys)"
+    );
+    Ok(script)
+}
+
+/// Comillas simples de shell POSIX: `'` se escribe `'\''`.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
 
 #[cfg(test)]
 mod tests {
@@ -276,6 +290,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn instalar_clave_con_apostrofo() {
+        let home = std::env::temp_dir().join(format!("mterm-ik-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample manu's portátil";
+        let script = install_key_script(line).unwrap();
+        for _ in 0..2 {
+            let st = std::process::Command::new("sh").arg("-c").arg(&script).env("HOME", &home).status().unwrap();
+            assert!(st.success());
+        }
+        let got = std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
+        std::fs::remove_dir_all(&home).ok();
+        assert_eq!(got, format!("{line}\n"), "una sola vez y tal cual");
+        assert!(install_key_script("a\nb").is_err());
     }
 
     #[test]

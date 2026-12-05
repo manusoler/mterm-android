@@ -253,8 +253,10 @@ async fn ssh_huella_daemon_y_shell() {
 
     remote.install_key("ssh-ed25519 AAAA prueba").await.unwrap();
     assert!(commands.lock().unwrap().iter().any(|c| c.contains("authorized_keys") && c.contains("ssh-ed25519 AAAA prueba")));
-    // Comillas en la clave: se rechaza antes de mandar nada.
-    assert!(remote.install_key("ssh-ed25519 'x").await.is_err());
+    // Un apóstrofo en el comentario va entre comillas; un salto de línea se rechaza antes de mandar nada.
+    remote.install_key("ssh-ed25519 AAAA manu's portátil").await.unwrap();
+    assert!(commands.lock().unwrap().iter().any(|c| c.contains(r"'ssh-ed25519 AAAA manu'\''s portátil'")));
+    assert!(remote.install_key("ssh-ed25519 AAAA\nx").await.is_err());
     remote.close().await;
 }
 

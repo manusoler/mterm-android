@@ -3,6 +3,7 @@
 use mterm_mobile_core::daemon::{self, Attached};
 use mterm_mobile_core::protocol::{self, Command, Dir, PaneId};
 use mterm_mobile_core::screen::{Snapshot, Theme};
+use mterm_mobile_core::ssh::shell_quote;
 use mterm_mobile_core::shell::{self, Shell, SHELL_PANE};
 use mterm_mobile_core::ssh::{Auth, ConnectError, HostKeyPolicy, HostKeyProblem, Remote, Server};
 use mterm_mobile_core::{keys, Update};
@@ -66,11 +67,6 @@ pub fn public_line(pem: &str, passphrase: Option<&str>, restricted: bool) -> Res
 pub fn install_command(line: &str) -> String {
     let q = shell_quote(line);
     format!("mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF {q} ~/.ssh/authorized_keys 2>/dev/null || echo {q} >> ~/.ssh/authorized_keys")
-}
-
-/// `'texto'` para una shell POSIX, con cada `'` de dentro como `'\''`.
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 // ───────────────────────────── Servidores ─────────────────────────────
