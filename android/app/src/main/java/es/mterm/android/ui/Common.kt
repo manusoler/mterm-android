@@ -69,6 +69,14 @@ fun clipboardText(context: Context): String? =
     context.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }
         ?.getItemAt(0)?.coerceToText(context)?.toString()
 
+/** Vacía el portapapeles si lo que tiene cumple [pred] (p. ej. una clave privada ya importada). */
+fun clearClipboardIf(context: Context, pred: (String) -> Boolean) {
+    val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+    val text = clipboardText(context) ?: return
+    if (!pred(text)) return
+    if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+}
+
 /** El servidor es nuevo: enseñar la huella y preguntar. */
 @Composable
 fun HostKeyDialog(host: String, fingerprint: String, onAccept: () -> Unit, onCancel: () -> Unit) {

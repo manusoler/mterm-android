@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -40,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import es.mterm.android.MtermApp
@@ -137,6 +140,7 @@ fun KeyScreen(nav: Nav) {
                 val msg = withContext(Dispatchers.IO) {
                     runCatching { app.deviceKey.import(pem, pass) }.fold({ "Clave importada" }, { "No se pudo leer: ${it.message}" })
                 }
+                if (msg == "Clave importada") clearClipboardIf(context) { it.contains("PRIVATE KEY") }
                 app.connections.dropAll()
                 version++
                 busy = null
@@ -184,7 +188,12 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
             Column {
                 SupportingText("Pega una clave en formato OpenSSH. Mejor una propia del móvil que la del PC: así puedes quitarle el acceso solo a él.")
                 OutlinedTextField(pem, { pem = it }, label = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") }, minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(pass, { pass = it }, label = { Text("Frase (si tiene)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    pass, { pass = it }, label = { Text("Frase (si tiene)") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
         confirmButton = { TextButton(enabled = pem.contains("PRIVATE KEY"), onClick = { onDone(pem.trim() + "\n", pass.ifBlank { null }) }) { Text("Importar") } },
