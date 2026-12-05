@@ -60,6 +60,16 @@ fun agentColor(state: String?): Color = when (state) {
     else -> MtermColors.muted
 }
 
+/** El estado de agente de una pestaña en palabras, para TalkBack. */
+fun agentWords(state: String?): String? = when (state) {
+    "NeedsInput" -> "agente que te necesita"
+    "Working" -> "agente trabajando"
+    "Starting" -> "agente arrancando"
+    "Idle" -> "agente en espera"
+    "Exited" -> "agente terminado"
+    else -> null
+}
+
 /** Icono del estado de agente de una pestaña (`AgentState` de serde). */
 fun agentIcon(state: String?): String = when (state) {
     "NeedsInput" -> "⚠"

@@ -209,6 +209,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     selected = tab.active,
                     color = if (tab.agent != null) agentColor(tab.agent) else null,
                     role = Role.Tab,
+                    desc = listOfNotNull("Pestaña ${i + 1} ${tab.title}".trim(), agentWords(tab.agent)).joinToString(", "),
                     onClick = { session.command("tab.goto ${i + 1}") },
                     onLongClick = {
                         session.command("tab.goto ${i + 1}")
@@ -242,7 +243,10 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                         title?.let { Text(it, color = MtermColors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                     if (waiting > 0) {
-                        TextButton(onClick = { session.command("agent.attention") }) { Text("⚠ $waiting", color = MtermColors.yellow) }
+                        TextButton(
+                            onClick = { session.command("agent.attention") },
+                            modifier = Modifier.semantics { contentDescription = needYou(waiting) },
+                        ) { Text("⚠ $waiting", color = MtermColors.yellow) }
                     }
                     IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.MoreVert, "Comandos") }
                 }
@@ -377,12 +381,17 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
     }
 }
 
+private fun needYou(n: Int) = if (n == 1) "1 agente te necesita" else "$n agentes te necesitan"
+
 @Composable
-private fun Chip(text: String, selected: Boolean, color: Color? = null, role: Role? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+private fun Chip(text: String, selected: Boolean, color: Color? = null, role: Role? = null, desc: String? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Box(
         Modifier.padding(horizontal = 2.dp)
-            // TalkBack: cuál es la pestaña o el pane actual.
-            .semantics { if (role != null) { this.role = role; this.selected = selected } }
+            // TalkBack: cuál es la pestaña o el pane actual, y qué es (los glifos no se leen bien).
+            .semantics(mergeDescendants = desc != null) {
+                if (role != null) { this.role = role; this.selected = selected }
+                if (desc != null) contentDescription = desc
+            }
             // Ancho mínimo de dedo: las flechas de pane eran de 30 dp.
             .widthIn(min = 48.dp)
             .clip(RoundedCornerShape(6.dp))
@@ -439,7 +448,7 @@ private fun ExtraKeys(
         HorizontalDivider(color = MtermColors.surface)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(2.dp)) {
             onMenu?.let { K("⋮", desc = "Comandos", onClick = it) }
-            if (waiting > 0) K("⚠$waiting", desc = "$waiting agentes te necesitan", onClick = onAttention)
+            if (waiting > 0) K("⚠$waiting", desc = needYou(waiting), onClick = onAttention)
             K("Esc") { onKey(Key.ESC) }
             K("Ctrl", mods.ctrl, mod = true, onLong = { mods.ctrl = if (mods.ctrl == 2) 0 else 2 }) { mods.ctrl = if (mods.ctrl == 0) 1 else 0 }
             K("Alt", mods.alt, mod = true, onLong = { mods.alt = if (mods.alt == 2) 0 else 2 }) { mods.alt = if (mods.alt == 0) 1 else 0 }
