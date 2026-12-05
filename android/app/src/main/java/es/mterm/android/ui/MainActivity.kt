@@ -1,6 +1,7 @@
 package es.mterm.android.ui
 
 import android.content.Intent
+import androidx.core.content.edit
 import android.os.Bundle
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
@@ -122,7 +123,7 @@ class MainActivity : ComponentActivity() {
             token ?: run {
                 val prefs = context.applicationContext.getSharedPreferences("open-token", MODE_PRIVATE)
                 prefs.getString("token", null) ?: java.util.UUID.randomUUID().toString().also {
-                    prefs.edit().putString("token", it).apply()
+                    prefs.edit { putString("token", it) }
                 }
             }.also { token = it }
         }
