@@ -253,11 +253,19 @@ fn make_room(v: &mut View, pane: PaneId, need: usize) -> bool {
 fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
     let mut v = view.lock().unwrap();
     match msg {
-        ServerMsg::Frame(f) => {
+        ServerMsg::Frame(mut f) => {
             // Un daemon roto o malicioso podría pedir una pantalla de 65535×65535,
             // decenas de GB que tumbarían la app al reservarlos: se ignora.
-            if f.cols > MAX_DIM || f.rows > MAX_DIM {
+            if f.cols > MAX_DIM || f.rows > MAX_DIM || f.new_styles.len() > usize::from(u16::MAX) {
                 return None;
+            }
+            // El tope de celdas cuenta cols×rows: las filas que traen más celdas que
+            // `cols` (o caen fuera de `rows`) se recortan, que no lo burlen. Lo que
+            // pasa de `cols` tampoco se pinta.
+            let (cols, rows) = (usize::from(f.cols), f.rows);
+            f.lines.retain(|(i, _)| *i < rows);
+            for (_, line) in &mut f.lines {
+                line.cells.truncate(cols);
             }
             let pane = f.pane;
             let need = f.cols as usize * f.rows as usize;
@@ -371,6 +379,23 @@ mod tests {
         let v = view.lock().unwrap();
         assert!(v.panes.len() <= MAX_PANES);
         assert!(v.panes.values().map(cells).sum::<usize>() <= MAX_CELLS);
+    }
+
+    #[test]
+    fn filas_con_mas_celdas_que_columnas_no_burlan_el_tope() {
+        let view = Mutex::new(View::default());
+        let ServerMsg::Frame(mut f) = frame(1, "") else { unreachable!() };
+        f.cols = 1;
+        f.rows = 1;
+        f.lines = vec![
+            (0, Line { cells: vec![Cell::default(); 100_000], wrapped: false }),
+            (7, Line { cells: vec![Cell::default(); 10], wrapped: false }),
+        ];
+        apply(&view, ServerMsg::Frame(f));
+        let v = view.lock().unwrap();
+        let r = &v.panes[&1];
+        assert_eq!(r.lines.len(), 1);
+        assert_eq!(r.lines[0].cells.len(), 1);
     }
 
     #[test]
