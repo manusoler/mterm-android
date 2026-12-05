@@ -111,6 +111,9 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                         coroutineScope {
                             val sessions = async { SessionInfo.listFromJson(remote.listSessions()) }
                             val agents = async { Agent.listFromJson(remote.listAgents()) }
+                            // Las capacidades del daemon, a la vez y a la caché de la conexión:
+                            // la primera terminal ya no las pregunta en serie antes del attach.
+                            launch { runCatching { remote.features() } }
                             HomeState.Ready(version, sessions.await(), agents.await())
                         }
                     } catch (e: MtermException) {
