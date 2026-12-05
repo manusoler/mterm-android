@@ -77,7 +77,7 @@ fun ServersScreen(nav: Nav) {
                                 Icon(Icons.Default.Notifications, "Avisos activados", tint = MtermColors.muted)
                                 Spacer(Modifier.width(8.dp))
                             }
-                            IconButton(onClick = { nav.push(Screen.EditServer(s.id)) }) { Icon(Icons.Default.Edit, "Editar") }
+                            IconButton(onClick = { nav.push(Screen.EditServer(s.id)) }) { Icon(Icons.Default.Edit, "Editar ${s.label}") }
                         }
                     }
                 }
