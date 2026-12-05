@@ -41,6 +41,7 @@ object Native {
     @JvmStatic external fun connIsShell(h: Long): Boolean
     @JvmStatic external fun connHost(h: Long): String?
     @JvmStatic external fun connPoll(h: Long, timeoutMs: Int): String?
+    @JvmStatic external fun connWake(h: Long)
     @JvmStatic external fun connSnapshot(h: Long, pane: Int): IntArray?
     @JvmStatic external fun connText(h: Long, pane: Int): String
     @JvmStatic external fun connClose(h: Long)

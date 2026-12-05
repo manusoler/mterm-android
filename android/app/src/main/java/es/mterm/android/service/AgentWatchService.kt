@@ -68,23 +68,23 @@ class AgentWatchService : Service() {
         return START_STICKY
     }
 
-    /** Un vigilante por servidor; se añaden y quitan según cambia la lista. */
+    /** Un vigilante por servidor; se añaden y quitan cuando cambia la lista (sin sondearla). */
     private suspend fun loop() {
         val app = MtermApp.instance
         val jobs = HashMap<String, Pair<Server, Job>>()
-        while (scope.isActive) {
-            val watched = app.servers.servers.value.filter { it.notify }.associateBy { it.id }
+        app.servers.servers.collect { list ->
+            val watched = list.filter { it.notify }.associateBy { it.id }
             if (watched.isEmpty()) {
                 jobs.forEach { (id, j) -> j.second.cancel(); forget(id) }
+                jobs.clear()
                 stopSelf()
-                return
+                return@collect
             }
             // Quitados o editados (otro host, puerto o usuario): fuera el vigilante viejo.
             jobs.filter { (id, j) -> watched[id] != j.first }.keys.forEach { jobs.remove(it)?.second?.cancel(); forget(it) }
             for ((id, server) in watched) {
                 if (jobs[id]?.second?.isActive != true) jobs[id] = server to scope.launch { watch(server) }
             }
-            delay(5_000)
         }
     }
 

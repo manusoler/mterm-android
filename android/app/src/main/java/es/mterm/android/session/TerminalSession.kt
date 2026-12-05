@@ -253,7 +253,7 @@ class TerminalSession(
 
     private fun pollLoop(c: Conn): End {
         while (!closed) {
-            val json = runCatching { c.poll(500) }.getOrElse { return End.Lost(it.message) } ?: continue
+            val json = runCatching { c.poll(POLL_MS) }.getOrElse { return End.Lost(it.message) } ?: continue
             for (o in JSONArray(json).objects()) {
                 handle(o)?.let { return it }
             }
@@ -285,6 +285,11 @@ class TerminalSession(
     }
 
     companion object {
+        /**
+         * Plazo de cada espera de novedades. Largo: cerrar la despierta (`Conn.close`), así
+         * que no hace falta sondear a menudo para ver si se cerró (cada vuelta despierta hilos).
+         */
+        private const val POLL_MS = 30_000
         private val closing = java.util.concurrent.CopyOnWriteArrayList<CompletableDeferred<Unit>>()
 
         /** Espera (hasta [ms]) a que las terminales que se acaban de cerrar suelten el daemon. */

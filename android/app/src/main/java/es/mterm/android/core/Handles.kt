@@ -65,6 +65,12 @@ class Conn(h: Long) : Handle(h) {
     fun snapshot(pane: Int = 0): Snapshot? = with { Native.connSnapshot(it, pane) }?.let(::Snapshot)
     fun text(pane: Int = 0): String = with { Native.connText(it, pane) }
     override fun free(h: Long) = Native.connClose(h)
+
+    /** El `poll` en curso espera mucho y tiene el cerrojo: se le despierta antes de cerrar. */
+    override fun close() {
+        runCatching { with { Native.connWake(it) } }
+        super.close()
+    }
 }
 
 /** Pantalla empaquetada por el núcleo (`bridge::pack`). */

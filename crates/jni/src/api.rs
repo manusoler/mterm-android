@@ -301,6 +301,14 @@ pub extern "system" fn Java_es_mterm_android_core_Native_connHost(mut env: JNIEn
     }
 }
 
+/// Hace volver al `connPoll` en curso: para cerrar sin esperar a su plazo.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connWake(_env: JNIEnv, _: JClass, h: jlong) {
+    if let Some(c) = get::<ConnH>(h) {
+        c.wake();
+    }
+}
+
 /// Bloquea hasta `timeout_ms`; `null` si no pasó nada.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_es_mterm_android_core_Native_connPoll(mut env: JNIEnv, _: JClass, h: jlong, timeout_ms: jint) -> jstring {

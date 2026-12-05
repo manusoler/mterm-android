@@ -249,11 +249,13 @@ pub struct ConnH {
     pub kind: Kind,
     rx: Mutex<mpsc::UnboundedReceiver<Update>>,
     theme: Theme,
+    /// Despierta un `poll` en curso al cerrar ([`ConnH::wake`]): así puede esperar mucho sin sondear.
+    closed: tokio::sync::Notify,
 }
 
 impl ConnH {
     fn new(kind: Kind, rx: mpsc::UnboundedReceiver<Update>) -> Self {
-        ConnH { kind, rx: Mutex::new(rx), theme: Theme::default() }
+        ConnH { kind, rx: Mutex::new(rx), theme: Theme::default(), closed: tokio::sync::Notify::new() }
     }
 
     pub fn input(&self, data: Vec<u8>) {
@@ -295,6 +297,13 @@ impl ConnH {
             Kind::Mterm(a) => a.detach(),
             Kind::Shell(s) => s.close(),
         }
+        self.wake();
+    }
+
+    /// Hace volver al `poll` en curso (o al próximo) sin esperar a su plazo.
+    pub fn wake(&self) {
+        // `notify_one` guarda el aviso si nadie espera aún.
+        self.closed.notify_one();
     }
 
     pub fn is_shell(&self) -> bool {
@@ -303,14 +312,19 @@ impl ConnH {
 
     /// Espera hasta `timeout` a que pase algo y devuelve todo lo pendiente, en
     /// JSON y resumido (varias pantallas del mismo pane cuentan como una).
-    /// `None`: no pasó nada.
+    /// `None`: no pasó nada (o lo despertó [`ConnH::wake`]).
     pub fn poll(&self, timeout: Duration) -> Option<String> {
         let mut rx = self.rx.lock().unwrap();
-        let first = rt().block_on(async { tokio::time::timeout(timeout, rx.recv()).await });
+        let first = rt().block_on(async {
+            tokio::select! {
+                r = tokio::time::timeout(timeout, rx.recv()) => r.ok(),
+                () = self.closed.notified() => None,
+            }
+        });
         let mut pending = match first {
-            Err(_) => return None,
-            Ok(None) => vec![Update::Disconnected(None)],
-            Ok(Some(u)) => vec![u],
+            None => return None,
+            Some(None) => vec![Update::Disconnected(None)],
+            Some(Some(u)) => vec![u],
         };
         while let Ok(u) = rx.try_recv() {
             pending.push(u);

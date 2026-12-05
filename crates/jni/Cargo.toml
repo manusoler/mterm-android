@@ -15,4 +15,4 @@ jni = "0.21.1"
 mterm-mobile-core = { path = "../core" }
 serde_json = "1"
 vt = { path = "../../../mterm/crates/vt" }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "sync"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "sync", "macros"] }
