@@ -39,6 +39,18 @@ class Nav {
         push(Screen.Terminal(session))
     }
 
+    /** Si esa terminal ya está en la pila, la pone arriba y la devuelve. */
+    fun raiseTerminal(serverId: String, target: Target): TerminalSession? {
+        val i = stack.indexOfLast { it is Screen.Terminal && it.session.server.id == serverId && it.session.target == target }
+        if (i < 0) return null
+        val s = stack[i] as Screen.Terminal
+        if (i != stack.lastIndex) {
+            stack.removeAt(i)
+            stack.add(s)
+        }
+        return s.session
+    }
+
     /** La terminal que se está viendo (para no avisar de lo que ya está a la vista). */
     fun visibleTerminal(): TerminalSession? = (stack.lastOrNull() as? Screen.Terminal)?.session
 

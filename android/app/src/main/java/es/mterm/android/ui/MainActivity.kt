@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import es.mterm.android.MtermApp
 import es.mterm.android.session.Target
@@ -29,7 +30,8 @@ class MainActivity : ComponentActivity() {
                             Screen.Servers -> ServersScreen(nav)
                             is Screen.EditServer -> EditServerScreen(nav, s.id)
                             is Screen.ServerHome -> ServerHomeScreen(nav, s.id)
-                            is Screen.Terminal -> TerminalScreen(nav, s.session)
+                            // Una terminal encima de otra: estado propio, no el de la de debajo.
+                            is Screen.Terminal -> key(s.session) { TerminalScreen(nav, s.session) }
                             Screen.Key -> KeyScreen(nav)
                             Screen.Settings -> SettingsScreen(nav)
                         }
@@ -60,9 +62,10 @@ class MainActivity : ComponentActivity() {
         val pane = intent.getIntExtra(EXTRA_PANE, 0).takeIf { it > 0 }
         intent.removeExtra(EXTRA_SERVER)
         val server = MtermApp.instance.servers.get(serverId) ?: return
-        val visible = nav.visibleTerminal()
-        if (visible != null && visible.server.id == serverId && visible.target == Target.Mterm(session)) {
-            pane?.let { visible.command("pane.focus_id $it") }
+        // Ya abierta (a la vista o debajo): subirla en vez de abrir otra conexión.
+        val open = nav.raiseTerminal(serverId, Target.Mterm(session))
+        if (open != null) {
+            pane?.let { open.command("pane.focus_id $it") }
             return
         }
         nav.openTerminal(server, Target.Mterm(session), pane)
