@@ -2,6 +2,7 @@ package es.mterm.android.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -52,7 +53,7 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     private val bgPaint = Paint()
     private var cellW = 1f
     /** Margen a izquierda y derecha: el primer carácter no toca el borde (ni las esquinas curvas). */
-    private val padX = 4 * resources.displayMetrics.density
+    private var padX = 4 * resources.displayMetrics.density
     private var cellH = 1f
     private var baseline = 0f
     private var fontSp = 13f
@@ -80,6 +81,16 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         glyphWidth.clear()
         if (report) reportSize(width, height)
         invalidate()
+    }
+
+    /**
+     * Otra densidad o escala de letra del sistema con la vista viva (la actividad no se
+     * recrea: declara `density` en configChanges): se vuelve a medir con las nuevas.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        padX = 4 * resources.displayMetrics.density
+        setFontSize(fontSp)
     }
 
     fun setSnapshot(s: Snapshot?) {
