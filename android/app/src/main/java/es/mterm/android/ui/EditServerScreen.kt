@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -61,9 +62,23 @@ fun EditServerScreen(nav: Nav, id: String?) {
     val portBad = port.toIntOrNull() !in 1..65535
     val valid = host.isNotBlank() && user.isNotBlank() && !portBad
     // Por qué «Guardar» está desactivado.
+    // Atrás con cambios sin guardar pregunta antes de perderlos.
+    val dirty = name != (existing?.name ?: "") || host != (existing?.host ?: "") || user != (existing?.user ?: "") ||
+        port != (existing?.port ?: 22).toString() || notify != (existing?.notify ?: false)
+    var confirmDiscard by remember { mutableStateOf(false) }
+    BackHandler(enabled = dirty) { confirmDiscard = true }
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("¿Descartar los cambios?") },
+            text = { Text("Lo que has escrito en este servidor no se ha guardado.") },
+            confirmButton = { TextButton(onClick = { confirmDiscard = false; nav.pop() }) { Text("Descartar", color = MtermColors.red) } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Seguir editando") } },
+        )
+    }
     val missing = listOfNotNull("el host".takeIf { host.isBlank() }, "el usuario".takeIf { user.isBlank() }, "un puerto válido".takeIf { portBad })
 
-    Scaffold(topBar = { BackBar(if (existing == null) "Nuevo servidor" else "Editar servidor", nav) }) { pad ->
+    Scaffold(topBar = { BackBar(if (existing == null) "Nuevo servidor" else "Editar servidor", nav, onBack = { if (dirty) confirmDiscard = true else nav.pop() }) }) { pad ->
         Column(
             Modifier.padding(pad).readableWidth().padding(ScreenMargin).verticalScroll(rememberScrollState()).imePadding(),
         ) {
