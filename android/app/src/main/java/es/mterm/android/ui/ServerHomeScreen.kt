@@ -171,7 +171,7 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                     }
                     // El detalle técnico, por si hace falta buscarlo (si no dice lo mismo que la frase).
                     if (friendly == null || !s.message.contains(friendly.removePrefix("el servidor "), ignoreCase = true)) {
-                        Text(s.message, fontFamily = FontFamily.Monospace, color = MtermColors.muted, fontSize = 12.sp)
+                        Text(s.message, fontFamily = FontFamily.Monospace, color = MtermColors.muted, fontSize = 12.sp, lineHeight = 16.sp)
                     }
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { reload++ }) { Text("Reintentar") }
