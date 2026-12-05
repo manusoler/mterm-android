@@ -222,6 +222,33 @@ where
 /// cualquier terminal real).
 const MAX_DIM: u16 = 1000;
 
+/// Tope de réplicas y de celdas en total: sin él, un daemon malicioso podría
+/// mandar tramas vacías de 1000×1000 para cientos de panes inventados (unos
+/// 8 MB por trama de 47 bytes) hasta que Android matase la app.
+const MAX_PANES: usize = 64;
+const MAX_CELLS: usize = 4_000_000;
+
+fn cells(r: &Replica) -> usize {
+    r.cols as usize * r.rows as usize
+}
+
+/// Hace sitio para `need` celdas en el pane `pane`: primero quita las réplicas de
+/// panes que no están en el layout. `false` si aun así no cabe.
+fn make_room(v: &mut View, pane: PaneId, need: usize) -> bool {
+    let fits = |v: &View| {
+        let others: usize = v.panes.iter().filter(|(id, _)| **id != pane).map(|(_, r)| cells(r)).sum();
+        let count = v.panes.len() + usize::from(!v.panes.contains_key(&pane));
+        others + need <= MAX_CELLS && count <= MAX_PANES
+    };
+    if fits(v) {
+        return true;
+    }
+    let layout = &v.layout;
+    let visible: Vec<PaneId> = layout.panes.iter().map(|p| p.pane).collect();
+    v.panes.retain(|id, _| *id == pane || visible.contains(id));
+    fits(v)
+}
+
 /// Aplica un mensaje del daemon a la vista y dice qué cambió.
 fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
     let mut v = view.lock().unwrap();
@@ -233,12 +260,19 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
                 return None;
             }
             let pane = f.pane;
+            let need = f.cols as usize * f.rows as usize;
+            let current = v.panes.get(&pane).map(cells);
+            if current.is_none_or(|c| need > c) && !make_room(&mut v, pane, need) {
+                return None;
+            }
             let rows = v.panes.entry(pane).or_default().apply_owned(*f);
             Some(Update::Screen { pane, rows })
         }
         ServerMsg::Layout(l) => {
-            // Las réplicas de panes que ya no están no se volverán a usar.
-            v.panes.retain(|id, _| l.panes.iter().any(|p| p.pane == *id));
+            // Las réplicas de los panes que salen del layout (otra pestaña, otro pane
+            // en modo un pane) se conservan: el daemon recuerda qué estilos le mandó
+            // a este cliente y al volver solo manda los nuevos. Sin la réplica, la
+            // pantalla se quedaba sin colores. El tope de arriba limita lo que ocupan.
             v.layout = l.clone();
             Some(Update::Layout(l))
         }
@@ -323,6 +357,42 @@ mod tests {
         assert!(view.lock().unwrap().panes.is_empty());
         // Una normal sí entra.
         assert!(apply(&view, frame(1, "hola")).is_some());
+    }
+
+    #[test]
+    fn muchos_panes_inventados_no_agotan_la_memoria() {
+        let view = Mutex::new(View::default());
+        for pane in 0..200 {
+            let ServerMsg::Frame(mut f) = frame(pane, "") else { unreachable!() };
+            f.cols = MAX_DIM;
+            f.rows = MAX_DIM;
+            apply(&view, ServerMsg::Frame(f));
+        }
+        let v = view.lock().unwrap();
+        assert!(v.panes.len() <= MAX_PANES);
+        assert!(v.panes.values().map(cells).sum::<usize>() <= MAX_CELLS);
+    }
+
+    #[test]
+    fn los_estilos_sobreviven_a_cambiar_de_pestana() {
+        // Pane 1 con un estilo; un layout sin él (otra pestaña) y otro con él; luego
+        // una trama incremental que solo trae los estilos nuevos (styles_base = 2):
+        // el estilo 1 tiene que seguir ahí.
+        let view = Mutex::new(View::default());
+        let ServerMsg::Frame(mut f) = frame(1, "a") else { unreachable!() };
+        let red = Style { fg: vt::Color::Indexed(1), ..Style::default() };
+        f.new_styles.push(red);
+        apply(&view, ServerMsg::Frame(f));
+        let otra = Layout { panes: vec![], ..Layout::default() };
+        apply(&view, ServerMsg::Layout(otra));
+        let ServerMsg::Frame(mut f) = frame(1, "a") else { unreachable!() };
+        f.full = false;
+        f.lines.clear();
+        f.styles_base = 2;
+        f.new_styles.clear();
+        apply(&view, ServerMsg::Frame(f));
+        let v = view.lock().unwrap();
+        assert_eq!(v.panes[&1].styles.get(1), Some(&red));
     }
 
     #[tokio::test]
