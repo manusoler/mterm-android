@@ -2,6 +2,10 @@ package es.mterm.android.ui
 
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -190,6 +194,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     text = "${agentIcon(tab.agent).let { if (it.isEmpty()) "" else "$it " }}${i + 1} ${tab.title}".trim(),
                     selected = tab.active,
                     color = if (tab.agent != null) agentColor(tab.agent) else null,
+                    role = Role.Tab,
                     onClick = { session.command("tab.goto ${i + 1}") },
                     onLongClick = {
                         session.command("tab.goto ${i + 1}")
@@ -207,7 +212,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             } else if (l.panes.size > 1) {
                 Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
                 l.panes.sortedWith(compareBy({ it.y }, { it.x })).forEachIndexed { i, p ->
-                    Chip("${i + 1}", selected = p.pane == l.focus, onClick = { session.command("pane.focus_id ${p.pane}") })
+                    Chip("${i + 1}", selected = p.pane == l.focus, role = Role.Tab, onClick = { session.command("pane.focus_id ${p.pane}") })
                 }
             }
         }
@@ -359,9 +364,11 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
 }
 
 @Composable
-private fun Chip(text: String, selected: Boolean, color: Color? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+private fun Chip(text: String, selected: Boolean, color: Color? = null, role: Role? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Box(
         Modifier.padding(horizontal = 2.dp)
+            // TalkBack: cuál es la pestaña o el pane actual.
+            .semantics { if (role != null) { this.role = role; this.selected = selected } }
             // Ancho mínimo de dedo: las flechas de pane eran de 30 dp.
             .widthIn(min = 48.dp)
             .clip(RoundedCornerShape(6.dp))
@@ -387,10 +394,16 @@ private fun ExtraKeys(
     onAttention: () -> Unit = {},
 ) {
     @Composable
-    fun K(label: String, active: Int = 0, desc: String? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    fun K(label: String, active: Int = 0, desc: String? = null, mod: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
         Box(
             Modifier.padding(2.dp)
                 .then(if (desc != null) Modifier.semantics { contentDescription = desc } else Modifier)
+                // Ctrl y Alt: se oye si están puestos para la próxima tecla o fijos.
+                .then(
+                    if (mod) Modifier.semantics {
+                        stateDescription = when (active) { 2 -> "fijo"; 1 -> "activo para la próxima tecla"; else -> "desactivado" }
+                    } else Modifier,
+                )
                 // Todas iguales y de dedo: las flechas medían 35-40 dp según el glifo.
                 .widthIn(min = 48.dp)
                 .clip(RoundedCornerShape(6.dp))
@@ -414,8 +427,8 @@ private fun ExtraKeys(
             onMenu?.let { K("⋮", desc = "Comandos", onClick = it) }
             if (waiting > 0) K("⚠$waiting", desc = "$waiting agentes te necesitan", onClick = onAttention)
             K("Esc") { onKey(Key.ESC) }
-            K("Ctrl", mods.ctrl, onLong = { mods.ctrl = if (mods.ctrl == 2) 0 else 2 }) { mods.ctrl = if (mods.ctrl == 0) 1 else 0 }
-            K("Alt", mods.alt, onLong = { mods.alt = if (mods.alt == 2) 0 else 2 }) { mods.alt = if (mods.alt == 0) 1 else 0 }
+            K("Ctrl", mods.ctrl, mod = true, onLong = { mods.ctrl = if (mods.ctrl == 2) 0 else 2 }) { mods.ctrl = if (mods.ctrl == 0) 1 else 0 }
+            K("Alt", mods.alt, mod = true, onLong = { mods.alt = if (mods.alt == 2) 0 else 2 }) { mods.alt = if (mods.alt == 0) 1 else 0 }
             K("Tab") { onKey(Key.TAB) }
             K("←") { onKey(Key.LEFT) }
             K("↓") { onKey(Key.DOWN) }
