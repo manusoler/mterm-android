@@ -154,6 +154,9 @@ class AgentWatchService : Service() {
             .setContentText(a.detail ?: "${a.projectName} (sesión ${a.session})")
             .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(a.detail, "${a.projectName} · sesión ${a.session}").joinToString("\n")))
             .setContentIntent(pi)
+            // Grupo propio (sin resumen): el sistema no los mete con la de vigilancia en un
+            // grupo automático cuyo toque abre la app en vez del pane de cada aviso.
+            .setGroup(GROUP_ALERTS)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -169,6 +172,7 @@ class AgentWatchService : Service() {
         .setContentTitle("Vigilando agentes")
         .setContentText("$count ${if (count == 1) "servidor" else "servidores"}")
         .setOngoing(true)
+        .setGroup(GROUP_SERVICE)
         .setPriority(NotificationCompat.PRIORITY_MIN)
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         .build()
@@ -181,6 +185,8 @@ class AgentWatchService : Service() {
     companion object {
         private const val CHANNEL_ALERTS = "agents"
         private const val CHANNEL_SERVICE = "watch"
+        private const val GROUP_ALERTS = "es.mterm.android.agents"
+        private const val GROUP_SERVICE = "es.mterm.android.watch"
         private const val ONGOING_ID = 1
         private const val ALERT_ID = 2
         private const val POLL_MS = 5_000
