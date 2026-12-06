@@ -568,7 +568,9 @@ private fun ExtraKeys(
                 .background(
                     when (active) {
                         2 -> MtermColors.accent
-                        1 -> MtermColors.accent.copy(alpha = 0.45f)
+                        // Puesto para la próxima tecla: más tenue que el fijo, pero con el texto
+                        // claro legible encima (5,8:1; al 45 % se quedaba en 4,1:1).
+                        1 -> MtermColors.accent.copy(alpha = 0.35f)
                         else -> MtermColors.surface
                     }
                 )
