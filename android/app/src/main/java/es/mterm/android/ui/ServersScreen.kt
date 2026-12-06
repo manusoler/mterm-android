@@ -59,7 +59,7 @@ fun ServersScreen(nav: Nav) {
             Column(Modifier.padding(pad).fillMaxSize().readableWidth().padding(ScreenMargin), verticalArrangement = Arrangement.Center) {
                 Text("Sin servidores", style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(12.dp))
-                Text("Añade uno con +. Si solo admite claves, primero copia la clave del móvil (icono de la llave) en su ~/.ssh/authorized_keys.")
+                Text("Añade uno con +. Si solo admite claves, primero copia la clave del móvil (icono de la llave) en su ~/.ssh/authorized_keys.", style = MaterialTheme.typography.bodyMedium)
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(horizontal = ScreenMargin, vertical = 12.dp), modifier = Modifier.padding(pad).readableWidth()) {

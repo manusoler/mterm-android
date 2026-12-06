@@ -168,20 +168,20 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                 }, onCancel = { nav.pop() })
                 is HomeState.ChangedHost -> HostKeyChangedDialog(server.host, s.fingerprint) { nav.pop() }
                 HomeState.AuthRejected -> Centered {
-                    Text("El servidor no acepta la clave del móvil", style = MaterialTheme.typography.titleMedium)
+                    Text("El servidor no acepta la clave del móvil", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(8.dp))
-                    Text("Añade la clave pública del móvil a ~/.ssh/authorized_keys de ${server.user} en ${server.host}.")
+                    Text("Añade la clave pública del móvil a ~/.ssh/authorized_keys de ${server.user} en ${server.host}.", style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { nav.push(Screen.Key) }) { Text("Ver la clave del móvil") }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { askPassword = true }) { Text("Instalarla con la contraseña") }
                 }
                 is HomeState.Error -> Centered {
-                    Text("No se pudo conectar", style = MaterialTheme.typography.titleMedium)
+                    Text("No se pudo conectar", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(8.dp))
                     val friendly = friendlyError(s.message)
                     if (friendly != null) {
-                        Text(friendly.replaceFirstChar { it.uppercase() } + ".")
+                        Text(friendly.replaceFirstChar { it.uppercase() } + ".", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(8.dp))
                     }
                     // El detalle técnico, por si hace falta buscarlo (si no dice lo mismo que la frase).
