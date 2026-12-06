@@ -15,12 +15,15 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.EditText
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import es.mterm.android.core.Snapshot
 import es.mterm.android.ui.KeyEncoder.Key
 import es.mterm.android.ui.KeyEncoder.Mods
@@ -389,6 +392,46 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         }
         gestures.onTouchEvent(event)
         return true
+    }
+
+    /**
+     * ¿Quiere el usuario el teclado? Se apunta en cada layout (abrir u ocultar el teclado
+     * redimensiona la ventana) mientras esta ventana tiene el foco: lo que pase con un
+     * diálogo o un menú delante no cuenta.
+     */
+    private var imeWanted = false
+    private var restoring = false
+    private val imeSampler = ViewTreeObserver.OnGlobalLayoutListener {
+        if (hasWindowFocus() && !restoring) imeWanted = imeVisible()
+    }
+
+    private fun imeVisible() = ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnGlobalLayoutListener(imeSampler)
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnGlobalLayoutListener(imeSampler)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) return
+        // Al cerrar un diálogo o un menú, el teclado vuelve como estaba: abierto si lo estaba
+        // y cerrado si el usuario lo había ocultado para leer. Sin esto el sistema lo abría
+        // al volver el foco, y un diálogo con su propio campo (renombrar, buscar) lo dejaba abierto.
+        // Un momento después: justo al volver el foco, el teclado que deja un diálogo aún no
+        // consta en los insets de esta ventana.
+        restoring = true
+        postDelayed({
+            restoring = false
+            val ime = imeVisible()
+            if (imeWanted && !ime) showKeyboard()
+            else if (!imeWanted && ime) ViewCompat.getWindowInsetsController(this)?.hide(WindowInsetsCompat.Type.ime())
+        }, 300)
     }
 
     fun showKeyboard() {
