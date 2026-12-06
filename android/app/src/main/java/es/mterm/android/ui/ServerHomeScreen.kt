@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.drop
 import es.mterm.android.session.NetworkWatcher
 import android.widget.Toast
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -318,7 +317,7 @@ private fun ReadyContent(
             item { Section("Agentes") }
             // distinctBy: una clave repetida (daemon roto o malicioso) cerraría la app.
             items(s.agents.distinctBy { "a${it.session}/${it.pane}" }, key = { "a${it.session}/${it.pane}" }) { a ->
-                Card(Modifier.fillMaxWidth().padding(vertical = CardGap).clickable { onAgent(a) }, colors = mtermCardColors()) {
+                Card(onClick = { onAgent(a) }, modifier = Modifier.fillMaxWidth().padding(vertical = CardGap), colors = mtermCardColors()) {
                     Row(Modifier.padding(CardPadding), verticalAlignment = Alignment.CenterVertically) {
                         // El glifo es adorno: el estado va también en palabras, que es lo que lee TalkBack.
                         Text(a.icon, color = agentColor(a.state), style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {})
@@ -339,7 +338,7 @@ private fun ReadyContent(
             item { Section("Sesiones") }
             if (s.sessions.isEmpty()) item { SupportingText("Ninguna todavía: crea una con «Nueva sesión».") }
             items(s.sessions.distinctBy { it.name }, key = { "s${it.name}" }) { ses ->
-                Card(Modifier.fillMaxWidth().padding(vertical = CardGap).clickable { onSession(ses.name) }, colors = mtermCardColors()) {
+                Card(onClick = { onSession(ses.name) }, modifier = Modifier.fillMaxWidth().padding(vertical = CardGap), colors = mtermCardColors()) {
                     Column(Modifier.padding(CardPadding)) {
                         Text(ses.name, style = MaterialTheme.typography.titleMedium)
                         SupportingText(

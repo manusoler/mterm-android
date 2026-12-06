@@ -1,6 +1,5 @@
 package es.mterm.android.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -65,8 +64,11 @@ fun ServersScreen(nav: Nav) {
             // Abajo, sitio para el botón «+» (56 dp más su margen): sin él tapaba el último servidor.
             LazyColumn(contentPadding = PaddingValues(start = ScreenMargin, end = ScreenMargin, top = 12.dp, bottom = 12.dp + 56.dp + 16.dp), modifier = Modifier.padding(pad).readableWidth()) {
                 items(servers, key = { it.id }) { s ->
+                    // Card(onClick): el resaltado al pulsar respeta las esquinas redondeadas
+                    // (con Modifier.clickable salía rectangular y desbordaba).
                     Card(
-                        Modifier.fillMaxWidth().padding(vertical = CardGap).clickable { nav.push(Screen.ServerHome(s.id)) },
+                        onClick = { nav.push(Screen.ServerHome(s.id)) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = CardGap),
                         colors = mtermCardColors(),
                     ) {
                         Row(Modifier.padding(CardPadding), verticalAlignment = Alignment.CenterVertically) {
