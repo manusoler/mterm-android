@@ -33,10 +33,10 @@ pub enum Auth {
 pub enum HostKeyProblem {
     /// Primera vez que lo vemos: hay que preguntar al usuario y, si acepta,
     /// reintentar con `accept = Some(fingerprint)`.
-    Unknown { fingerprint: String },
+    Unknown { fingerprint: String, key_type: &'static str },
     /// La clave no es la de siempre. Puede ser una reinstalación… o un ataque:
     /// no se ofrece aceptarla sin más.
-    Changed { fingerprint: String },
+    Changed { fingerprint: String, key_type: &'static str },
 }
 
 #[derive(Debug)]
@@ -50,8 +50,8 @@ pub enum ConnectError {
 impl std::fmt::Display for ConnectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint }) => write!(f, "servidor desconocido ({fingerprint})"),
-            ConnectError::HostKey(HostKeyProblem::Changed { fingerprint }) => write!(f, "¡la clave del servidor ha cambiado! ({fingerprint})"),
+            ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint, key_type }) => write!(f, "servidor desconocido ({key_type} {fingerprint})"),
+            ConnectError::HostKey(HostKeyProblem::Changed { fingerprint, key_type }) => write!(f, "¡la clave del servidor ha cambiado! ({key_type} {fingerprint})"),
             ConnectError::AuthRejected => write!(f, "el servidor rechazó la autenticación"),
             ConnectError::Other(e) => write!(f, "{e:#}"),
         }
@@ -77,10 +77,24 @@ pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
+/// El tipo de la clave como en el nombre de su fichero en el servidor
+/// (`/etc/ssh/ssh_host_<tipo>_key.pub`), para comprobar la huella contra el que toca.
+pub fn host_key_type(key: &PublicKey) -> &'static str {
+    use russh::keys::Algorithm;
+    match key.algorithm() {
+        Algorithm::Ed25519 | Algorithm::SkEd25519 => "ed25519",
+        Algorithm::Ecdsa { .. } | Algorithm::SkEcdsaSha2NistP256 => "ecdsa",
+        Algorithm::Rsa { .. } => "rsa",
+        Algorithm::Dsa => "dsa",
+        _ => "desconocido",
+    }
+}
+
 /// Qué hacer con la clave que presenta el servidor: `None` si es de fiar (ya
 /// conocida, o la que el usuario acaba de aceptar, que se guarda).
 fn host_key_verdict(host: &str, port: u16, key: &PublicKey, policy: &HostKeyPolicy) -> Result<Option<HostKeyProblem>, russh::keys::Error> {
     let fp = fingerprint(key);
+    let key_type = host_key_type(key);
     Ok(match russh::keys::check_known_hosts_path(host, port, key, &policy.known_hosts) {
         Ok(true) => None,
         // russh solo avisa del cambio si la clave guardada es del mismo tipo. Si
@@ -88,7 +102,7 @@ fn host_key_verdict(host: &str, port: u16, key: &PublicKey, policy: &HostKeyPoli
         // si no, quien se ponga en medio ofreciendo otro algoritmo pasaría por un
         // servidor nuevo que se acepta con un toque.
         Ok(false) if !russh::keys::known_hosts::known_host_keys_path(host, port, &policy.known_hosts)?.is_empty() => {
-            Some(HostKeyProblem::Changed { fingerprint: fp })
+            Some(HostKeyProblem::Changed { fingerprint: fp, key_type })
         }
         Ok(false) if policy.accept.as_deref() == Some(fp.as_str()) => {
             if let Some(dir) = policy.known_hosts.parent() {
@@ -97,8 +111,8 @@ fn host_key_verdict(host: &str, port: u16, key: &PublicKey, policy: &HostKeyPoli
             russh::keys::known_hosts::learn_known_hosts_path(host, port, key, &policy.known_hosts)?;
             None
         }
-        Ok(false) => Some(HostKeyProblem::Unknown { fingerprint: fp }),
-        Err(russh::keys::Error::KeyChanged { .. }) => Some(HostKeyProblem::Changed { fingerprint: fp }),
+        Ok(false) => Some(HostKeyProblem::Unknown { fingerprint: fp, key_type }),
+        Err(russh::keys::Error::KeyChanged { .. }) => Some(HostKeyProblem::Changed { fingerprint: fp, key_type }),
         Err(e) => return Err(e),
     })
 }
@@ -420,9 +434,18 @@ mod tests {
         let d = tmp("nuevo");
         let k = ed25519();
         let fp = fingerprint(&k);
-        assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, None)).unwrap(), Some(HostKeyProblem::Unknown { fingerprint: fp.clone() }));
+        assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, None)).unwrap(), Some(HostKeyProblem::Unknown { fingerprint: fp.clone(), key_type: "ed25519" }));
         assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, Some(fp))).unwrap(), None);
         assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, None)).unwrap(), None);
+    }
+
+    #[test]
+    fn el_tipo_de_la_clave_del_servidor_va_con_la_huella() {
+        assert_eq!(host_key_type(&ed25519()), "ed25519");
+        let ecdsa = PublicKey::from_openssh(ECDSA).unwrap();
+        assert_eq!(host_key_type(&ecdsa), "ecdsa");
+        let d = tmp("tipo");
+        assert!(matches!(host_key_verdict("h", 22, &ecdsa, &policy(&d, None)).unwrap(), Some(HostKeyProblem::Unknown { key_type: "ecdsa", .. })));
     }
 
     #[test]

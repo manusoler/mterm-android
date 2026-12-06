@@ -204,7 +204,7 @@ async fn ssh_huella_daemon_y_shell() {
 
     // Servidor desconocido: no se conecta y da la huella para preguntar.
     let fp = match Remote::connect(&server, Auth::Key(key.clone()), policy(None)).await {
-        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint })) => fingerprint,
+        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint, .. })) => fingerprint,
         other => panic!("se esperaba servidor desconocido, no {:?}", other.err()),
     };
     assert!(fp.starts_with("SHA256:"));
@@ -267,7 +267,7 @@ async fn autenticacion_y_clave_cambiada() {
     let server = Server { host: "127.0.0.1".into(), port, user: "manu".into() };
     let kh = known_hosts("auth");
     let fp = match Remote::connect(&server, Auth::Key(key.clone()), HostKeyPolicy { known_hosts: kh.clone(), accept: None }).await {
-        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint })) => fingerprint,
+        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint, .. })) => fingerprint,
         _ => panic!(),
     };
     let ok = |accept: Option<String>| HostKeyPolicy { known_hosts: kh.clone(), accept };
@@ -283,7 +283,7 @@ async fn autenticacion_y_clave_cambiada() {
     let falsa = keys::generate("x").unwrap().public_key().to_openssh().unwrap();
     std::fs::write(&kh, format!("[127.0.0.1]:{port} {falsa}\n")).unwrap();
     match Remote::connect(&server, Auth::Key(key.clone()), ok(Some(fp.clone()))).await {
-        Err(ConnectError::HostKey(HostKeyProblem::Changed { fingerprint })) => assert_eq!(fingerprint, fp),
+        Err(ConnectError::HostKey(HostKeyProblem::Changed { fingerprint, .. })) => assert_eq!(fingerprint, fp),
         other => panic!("se esperaba clave cambiada, no {:?}", other.err()),
     }
 }

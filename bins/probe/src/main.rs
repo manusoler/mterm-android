@@ -49,8 +49,8 @@ async fn main() -> Result<()> {
     let policy = HostKeyPolicy { known_hosts: home.join(".local/state/mterm-probe/known_hosts"), accept };
     let remote = match Remote::connect(&server, Auth::Key(Arc::new(key)), policy).await {
         Ok(r) => r,
-        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint })) => {
-            bail!("servidor desconocido. Si la huella es la correcta, repite con:\n  --accept {fingerprint}")
+        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint, key_type })) => {
+            bail!("servidor desconocido (clave {key_type}; compruébala con ssh-keygen -lf /etc/ssh/ssh_host_{key_type}_key.pub). Si la huella es la correcta, repite con:\n  --accept {fingerprint}")
         }
         Err(e) => bail!("{e}"),
     };

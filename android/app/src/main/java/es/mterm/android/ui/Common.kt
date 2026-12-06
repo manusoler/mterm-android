@@ -167,8 +167,22 @@ fun clearClipboardIf(context: Context, pred: (String) -> Boolean) {
 }
 
 /** El servidor es nuevo: enseñar la huella y preguntar. */
+/** La clave que presenta un servidor: su huella SHA256 y su tipo (`ed25519`, `ecdsa`, `rsa`…). */
+data class HostKey(val fingerprint: String, val type: String?) {
+    /** «ED25519 · SHA256:…», como la da `ssh-keygen -lf` (que pone el tipo al final). */
+    val shown: String get() = listOfNotNull(type?.uppercase(), fingerprint).joinToString(" · ")
+
+    companion object {
+        /** El detalle del error del núcleo: «huella tipo» (la huella no lleva espacios). */
+        fun parse(detail: String?): HostKey {
+            val parts = detail.orEmpty().trim().split(' ', limit = 2)
+            return HostKey(parts[0], parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != "desconocido" })
+        }
+    }
+}
+
 @Composable
-fun HostKeyDialog(host: String, fingerprint: String, onAccept: () -> Unit, onCancel: () -> Unit) {
+fun HostKeyDialog(host: String, key: HostKey, onAccept: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text("Servidor nuevo") },
@@ -178,12 +192,13 @@ fun HostKeyDialog(host: String, fingerprint: String, onAccept: () -> Unit, onCan
                 Spacer(Modifier.height(12.dp))
                 // Destacada y copiable, para compararla con la del servidor.
                 SelectionContainer {
-                    Text(fingerprint, fontFamily = FontFamily.Monospace, color = MtermColors.fg, style = MaterialTheme.typography.bodyLarge)
+                    Text(key.shown, fontFamily = FontFamily.Monospace, color = MtermColors.fg, style = MaterialTheme.typography.bodyLarge)
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("En el servidor:")
+                // El fichero del tipo que ha presentado (no todos los servidores tienen ed25519).
                 SelectionContainer {
-                    Text("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", style = CodeText)
+                    Text("ssh-keygen -lf /etc/ssh/ssh_host_${key.type ?: "ed25519"}_key.pub", style = CodeText)
                 }
             }
         },
@@ -193,13 +208,13 @@ fun HostKeyDialog(host: String, fingerprint: String, onAccept: () -> Unit, onCan
 }
 
 @Composable
-fun HostKeyChangedDialog(host: String, fingerprint: String, onDismiss: () -> Unit) {
+fun HostKeyChangedDialog(host: String, key: HostKey, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("¡La clave del servidor ha cambiado!") },
         text = {
             Text(
-                "La clave de $host no es la que se guardó la primera vez (ahora: $fingerprint). " +
+                "La clave de $host no es la que se guardó la primera vez (ahora: ${key.shown}). " +
                     "Puede que se haya reinstalado… o que alguien se esté haciendo pasar por él. " +
                     "Si estás seguro de que es lo primero, olvida la huella guardada en la ficha del servidor y vuelve a conectar."
             )

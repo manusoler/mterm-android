@@ -94,8 +94,10 @@ pub fn connect(a: ConnectArgs) -> Res<RemoteH> {
     let server = Server { host: a.host.trim().to_string(), port: a.port, user: a.user.trim().to_string() };
     let policy = HostKeyPolicy { known_hosts: a.known_hosts.into(), accept: a.accept.map(str::to_string) };
     rt().block_on(Remote::connect(&server, auth, policy)).map(|r| RemoteH(r, tokio::sync::OnceCell::new(), OnceLock::new())).map_err(|e| match e {
-        ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint }) => Failure { kind: "hostkey-unknown", detail: fingerprint },
-        ConnectError::HostKey(HostKeyProblem::Changed { fingerprint }) => Failure { kind: "hostkey-changed", detail: fingerprint },
+        // «huella tipo»: la huella (sin espacios) es lo que se devuelve en `accept`; el tipo,
+        // para decir contra qué fichero del servidor compararla.
+        ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint, key_type }) => Failure { kind: "hostkey-unknown", detail: format!("{fingerprint} {key_type}") },
+        ConnectError::HostKey(HostKeyProblem::Changed { fingerprint, key_type }) => Failure { kind: "hostkey-changed", detail: format!("{fingerprint} {key_type}") },
         ConnectError::AuthRejected => Failure { kind: "auth", detail: "el servidor rechazó la autenticación".into() },
         ConnectError::Other(e) => e.into(),
     })

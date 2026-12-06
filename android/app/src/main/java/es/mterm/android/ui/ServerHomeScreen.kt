@@ -71,8 +71,8 @@ import kotlinx.coroutines.withContext
 
 private sealed interface HomeState {
     data object Loading : HomeState
-    data class UnknownHost(val fingerprint: String) : HomeState
-    data class ChangedHost(val fingerprint: String) : HomeState
+    data class UnknownHost(val key: HostKey) : HomeState
+    data class ChangedHost(val key: HostKey) : HomeState
     data object AuthRejected : HomeState
     data class Error(val message: String) : HomeState
     /** `version == null`: sin mterm en el servidor (solo shell). */
@@ -150,8 +150,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
             }
         } catch (e: MtermException) {
             when (e.kind) {
-                "hostkey-unknown" -> HomeState.UnknownHost(e.message ?: "")
-                "hostkey-changed" -> HomeState.ChangedHost(e.message ?: "")
+                "hostkey-unknown" -> HomeState.UnknownHost(HostKey.parse(e.message))
+                "hostkey-changed" -> HomeState.ChangedHost(HostKey.parse(e.message))
                 "auth" -> HomeState.AuthRejected
                 else -> {
                     app.connections.drop(server.id)
@@ -192,11 +192,11 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                     Spacer(Modifier.height(12.dp))
                     Text("Conectando con ${server.address}…")
                 }
-                is HomeState.UnknownHost -> HostKeyDialog(server.host, s.fingerprint, onAccept = {
-                    accept = s.fingerprint
+                is HomeState.UnknownHost -> HostKeyDialog(server.host, s.key, onAccept = {
+                    accept = s.key.fingerprint
                     reload++
                 }, onCancel = { nav.pop() })
-                is HomeState.ChangedHost -> HostKeyChangedDialog(server.host, s.fingerprint) { nav.pop() }
+                is HomeState.ChangedHost -> HostKeyChangedDialog(server.host, s.key) { nav.pop() }
                 HomeState.AuthRejected -> Centered {
                     Text("El servidor no acepta la clave del móvil", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
