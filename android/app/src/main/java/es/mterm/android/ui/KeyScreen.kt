@@ -1,5 +1,6 @@
 package es.mterm.android.ui
 
+import androidx.compose.ui.window.DialogProperties
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.ui.graphics.Color
@@ -190,6 +191,8 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
     var pass by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onCancel,
+        // Con una clave pegada, un toque fuera sin querer no la tira.
+        properties = DialogProperties(dismissOnClickOutside = pem.isEmpty() && pass.isEmpty()),
         title = { Text("Importar clave privada") },
         text = {
             Column {

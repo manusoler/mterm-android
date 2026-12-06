@@ -1,5 +1,6 @@
 package es.mterm.android.ui
 
+import androidx.compose.ui.window.DialogProperties
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -155,6 +156,8 @@ fun TextPrompt(
     LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = onCancel,
+        // Con algo escrito, un toque fuera sin querer no lo tira (Atrás y Cancelar, sí).
+        properties = DialogProperties(dismissOnClickOutside = text.text == initial),
         title = { Text(title) },
         text = {
             Column {
