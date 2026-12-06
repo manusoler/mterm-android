@@ -71,6 +71,29 @@ impl Attached {
 /// Plazo para la primera respuesta del daemon.
 const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Tope de una trama del daemon, más bajo que el del protocolo (64 MiB): la pantalla más
+/// grande que se acepta (MAX_DIM × MAX_DIM) cabe de sobra, y una trama enorme se rechaza
+/// antes de reservar su memoria y decodificarla (que multiplica su tamaño).
+const MAX_MSG: usize = 16 << 20;
+
+/// Lee un mensaje del daemon con el tope [`MAX_MSG`]. `None`: el daemon cerró.
+async fn read_msg<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Option<ServerMsg>> {
+    use tokio::io::AsyncReadExt;
+    let mut header = [0u8; 4];
+    match r.read_exact(&mut header).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = protocol::frame_len(header).map_err(std::io::Error::other)?;
+    if len > MAX_MSG {
+        return Err(std::io::Error::other(format!("el daemon mandó una trama demasiado grande ({} MiB)", len >> 20)));
+    }
+    let mut body = vec![0u8; len];
+    r.read_exact(&mut body).await?;
+    protocol::decode(&body).map(Some).map_err(std::io::Error::other)
+}
+
 async fn handshake<R, W>(reader: &mut R, writer: &mut W, hello: &ClientMsg) -> Result<ServerMsg>
 where
     R: AsyncRead + Unpin,
@@ -80,7 +103,7 @@ where
     let exchange = async {
         protocol::io::write(writer, hello).await?;
         writer.flush().await?;
-        protocol::io::read::<ServerMsg, _>(reader).await
+        read_msg(reader).await
     };
     // Si no se puede ni enviar, el canal ya está cerrado: mismo caso que no contestar.
     // Un daemon colgado (o un `.bashrc` que no deja arrancar `mterm proxy`) no deja la
@@ -132,7 +155,7 @@ pub async fn features<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Ve
     let exchange = async {
         protocol::io::write(&mut w, &ClientMsg::Features).await?;
         w.flush().await?;
-        protocol::io::read::<ServerMsg, _>(&mut r).await
+        read_msg(&mut r).await
     };
     let Ok(answer) = tokio::time::timeout(ANSWER_TIMEOUT, exchange).await else {
         bail!("el daemon de mterm no contestó en {} s", ANSWER_TIMEOUT.as_secs());
@@ -163,7 +186,7 @@ where
         {
             return Ok(());
         }
-        msg = match protocol::io::read::<ServerMsg, _>(&mut r).await? {
+        msg = match read_msg(&mut r).await? {
             Some(m) => m,
             None => return Ok(()),
         };
@@ -207,7 +230,7 @@ where
     let shared = view.clone();
     tokio::spawn(async move {
         let end = loop {
-            match protocol::io::read::<ServerMsg, _>(&mut r).await {
+            match read_msg(&mut r).await {
                 Ok(Some(msg)) => {
                     if let Some(u) = apply(&shared, msg) {
                         let ended = u == Update::SessionEnded;
@@ -440,6 +463,15 @@ mod tests {
         let (client, _server) = tokio::io::duplex(1 << 16);
         let err = features(client).await.unwrap_err().to_string();
         assert!(err.contains("no contestó en"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn una_trama_enorme_se_rechaza_por_la_cabecera() {
+        // Solo la cabecera (20 MiB anunciados): se rechaza sin reservar ni esperar el cuerpo.
+        let header = (20u32 << 20).to_be_bytes();
+        let mut data: &[u8] = &header;
+        let err = read_msg(&mut data).await.unwrap_err().to_string();
+        assert!(err.contains("demasiado grande"), "{err}");
     }
 
     #[tokio::test]
