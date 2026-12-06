@@ -1,5 +1,6 @@
 package es.mterm.android.ui
 
+import androidx.compose.ui.window.DialogProperties
 import androidx.activity.compose.BackHandler
 import android.util.Base64
 import android.view.HapticFeedbackConstants
@@ -381,6 +382,10 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     showText?.let { text ->
         AlertDialog(
             onDismissRequest = { showText = null },
+            // Casi todo el ancho: con el de serie (280 dp) casi ninguna línea de la terminal
+            // cabía y había que desplazarse en los dos ejes para seleccionar.
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier.fillMaxWidth(0.95f),
             title = { Text("Selecciona y copia") },
             text = {
                 // Sin reajustar las líneas: lo que se ve es lo que se copia.
