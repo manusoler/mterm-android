@@ -18,12 +18,18 @@ android {
         versionName = "0.1.0"
         // Solo los ABI para los que se compila el núcleo (ver cargoBuild): una dependencia trae
         // .so de 32 bits y, sin esto, la APK se instalaba en un móvil armeabi-v7a y fallaba
-        // al cargar libmterm_mobile.
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        // al cargar libmterm_mobile. x86_64 (el emulador) solo en debug: en la release eran 4 MiB,
+        // casi la mitad de la APK, que ningún móvil usa. Para probar la release en el emulador:
+        // `./gradlew assembleRelease -Pmterm.x86_64=true`.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
+        debug {
+            ndk { abiFilters += "x86_64" }
+        }
         release {
+            if (project.findProperty("mterm.x86_64") == "true") ndk { abiFilters += "x86_64" }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

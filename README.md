@@ -18,9 +18,12 @@ Estado: hechas la app y las fases A0–A2 del [ROADMAP](docs/ROADMAP.md). Ver ta
 source scripts/android-env.sh          # SDK, NDK y JDK (de ~/.cache/mmusic-dev)
 cargo test --workspace                 # núcleo, puente y prueba de extremo a extremo por SSH
 cd android
-./gradlew assembleRelease              # compila el núcleo con cargo-ndk (arm64 + x86_64) y la APK
+./gradlew assembleRelease              # compila el núcleo con cargo-ndk y la APK (solo arm64)
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
+
+La release solo lleva el núcleo para arm64 (los móviles); la de depuración, también x86_64 para el
+emulador. Para probar la release en el emulador: `./gradlew assembleRelease -Pmterm.x86_64=true`.
 
 La APK release va firmada con la clave de depuración: basta para instalarla en tu móvil, no para
 publicarla.
