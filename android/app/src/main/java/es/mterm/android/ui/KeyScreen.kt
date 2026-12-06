@@ -105,7 +105,7 @@ fun KeyScreen(nav: Nav) {
             val ok = line != null && !l.startsWith("error:")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { copyToClipboard(context, "clave", l) }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Copiar la línea") }
-                OutlinedButton(enabled = ok, onClick = { copyToClipboard(context, "comando", Native.installCommand(l), "Comando copiado: pégalo en una shell del servidor") }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(enabled = ok, onClick = { copyToClipboard(context, "comando", Native.installCommand(l), "Comando copiado: pégalo en un shell del servidor") }, modifier = Modifier.fillMaxWidth()) {
                     Text("Copiar el comando que la instala")
                 }
                 OutlinedButton(enabled = ok, onClick = {

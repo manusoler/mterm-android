@@ -179,7 +179,7 @@ class TerminalSession(
         if (c == null) {
             // Reconectando: que no parezca que el botón no hace nada. Terminada, decir eso y no
             // que falta la red.
-            _messages.tryEmit(Message.Notice(endedNotice() ?: "Sin conexión: la orden no se ha enviado"))
+            _messages.tryEmit(Message.Notice(endedNotice() ?: "Sin conexión: el comando no se ha enviado"))
             return false
         }
         val ok = runCatching { c.command(text) }.getOrDefault(false)
