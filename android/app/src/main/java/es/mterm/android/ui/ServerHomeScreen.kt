@@ -1,5 +1,7 @@
 package es.mterm.android.ui
 
+import kotlinx.coroutines.delay
+import android.os.SystemClock
 import kotlinx.coroutines.flow.drop
 import es.mterm.android.session.NetworkWatcher
 import android.widget.Toast
@@ -74,6 +76,9 @@ private sealed interface HomeState {
     data class Ready(val version: String?, val sessions: List<SessionInfo>, val agents: List<Agent>, val warning: String? = null) : HomeState
 }
 
+/** Lo mínimo que se ve «Conectando…» antes de un error, para que un reintento se note. */
+private const val MIN_ATTEMPT_MS = 600L
+
 /** Última página cargada de cada servidor: al volver se ve al momento y se refresca encima. */
 private val lastHome = HashMap<String, HomeState.Ready>()
 
@@ -98,7 +103,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
 
     LaunchedEffect(reload) {
         if (state !is HomeState.Ready) state = HomeState.Loading else refreshing = true
-        state = try {
+        val started = SystemClock.uptimeMillis()
+        val next = try {
             // Recién salidos de una terminal: que no cuente como cliente conectado.
             TerminalSession.awaitClosed()
             val remote = app.connections.get(server, accept)
@@ -142,6 +148,10 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                 }
             }
         }
+        // Un fallo inmediato (conexión rechazada) dejaba la pantalla igual tras «Reintentar»,
+        // como si el botón no hiciera nada: que se vea el intento un momento.
+        if (next is HomeState.Error) delay(MIN_ATTEMPT_MS - (SystemClock.uptimeMillis() - started))
+        state = next
         (state as? HomeState.Ready)?.let { lastHome[id] = it } ?: lastHome.remove(id)
         refreshing = false
     }
