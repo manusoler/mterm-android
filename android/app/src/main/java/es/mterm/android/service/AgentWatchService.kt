@@ -177,8 +177,9 @@ class AgentWatchService : Service() {
             val before = last.put(key, a.state)
             val alert = a.state == "needs-input" || a.state == "error"
             if (alert && before != a.state && !isVisible(server, a)) notify(server, a, key)
-            // Solo si tenía aviso: cada cancelación es una llamada al sistema (y un SHA-256).
-            if (!alert && (before == "needs-input" || before == "error")) NotificationManagerCompat.from(this).cancel(tag(key), ALERT_ID)
+            // Solo si tenía aviso (o no se sabe: recién arrancado el proceso, puede quedar
+            // uno de antes): cada cancelación es una llamada al sistema y un SHA-256.
+            if (!alert && (before == null || before == "needs-input" || before == "error")) NotificationManagerCompat.from(this).cancel(tag(key), ALERT_ID)
         }
         // Los que ya no están (agente cerrado, pane o sesión que desaparece): su aviso, fuera.
         forget(server.id) { it !in seen }
