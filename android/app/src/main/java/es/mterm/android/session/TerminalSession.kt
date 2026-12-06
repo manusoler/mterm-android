@@ -320,8 +320,9 @@ class TerminalSession(
                 if (fromFocused(o)) _title.value = t
             }
             "bell" -> _messages.tryEmit(Message.Bell)
-            "notice" -> _messages.tryEmit(Message.Notice(o.optString("text")))
-            "notification" -> _messages.tryEmit(Message.Notice(o.optString("body")))
+            // Como el resto de textos de la app, con mayúscula (el daemon los manda en minúscula).
+            "notice" -> _messages.tryEmit(Message.Notice(o.optString("text").replaceFirstChar { it.uppercase() }))
+            "notification" -> _messages.tryEmit(Message.Notice(o.optString("body").replaceFirstChar { it.uppercase() }))
             // Solo el pane que se está viendo puede escribir en el portapapeles (OSC 52).
             "clipboard" -> if (fromFocused(o)) _messages.tryEmit(Message.Clipboard(o.optString("base64")))
             "exited" -> if (isShell) return End.ShellExited

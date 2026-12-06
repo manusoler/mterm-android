@@ -394,6 +394,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     if (showPalette) {
         Palette(
             shell = session.isShell,
+            waiting = agents.count { it.needsYou },
             onPick = { e ->
                 showPalette = false
                 when {
@@ -647,7 +648,7 @@ private val PALETTE = listOf(
 )
 
 @Composable
-private fun Palette(shell: Boolean, onPick: (PaletteEntry) -> Unit, onDismiss: () -> Unit) {
+private fun Palette(shell: Boolean, waiting: Int, onPick: (PaletteEntry) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Comandos") },
@@ -664,8 +665,12 @@ private fun Palette(shell: Boolean, onPick: (PaletteEntry) -> Unit, onDismiss: (
                         )
                     }
                     items(entries, key = { it.command }) { e ->
-                        TextButton(onClick = { onPick(e) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(e.label, modifier = Modifier.fillMaxWidth(), color = if (e.confirm != null) MtermColors.red else Color.Unspecified)
+                        // Ir al agente que espera, solo si hay alguno (y cuántos).
+                        val attention = e.command == "agent.attention"
+                        val enabled = !attention || waiting > 0
+                        val label = if (attention && waiting > 0) "${e.label} ($waiting)" else e.label
+                        TextButton(onClick = { onPick(e) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                            Text(label, modifier = Modifier.fillMaxWidth(), color = if (e.confirm != null) MtermColors.red else Color.Unspecified)
                         }
                     }
                 }
