@@ -249,6 +249,9 @@ impl Remote {
     pub async fn install_key(&self, public_line: &str) -> Result<()> {
         let script = install_key_script(public_line)?;
         let out = self.exec(&script).await?;
+        if out.status == Some(KEY_OTHER_OPTIONS as u32) {
+            bail!("{KEY_OTHER_OPTIONS_TEXT}");
+        }
         if out.status != Some(0) {
             bail!("no se pudo instalar la clave: {}", String::from_utf8_lossy(&out.stderr).trim());
         }
@@ -281,12 +284,43 @@ fn install_key_script(public_line: &str) -> Result<String> {
 /// acaba en salto de línea, pone uno antes: si no, la línea nueva se pegaría al comentario
 /// de la última clave y OpenSSH no la vería. `printf` y no `echo`, que en dash y zsh
 /// interpreta las barras invertidas.
+///
+/// Si la misma clave ya está con otras opciones (sin restricciones, o con ellas al quitarlas),
+/// no se añade y sale con [KEY_OTHER_OPTIONS]: OpenSSH usa la primera línea que encaja, así que
+/// la nueva no tendría efecto y «instalada» sería mentira. Va en un subshell: el comando se
+/// pega también en un shell interactivo, y un `exit` lo cerraría.
 pub fn append_key_script(line: &str) -> String {
     let q = shell_quote(line);
+    let other = match key_blob(line) {
+        // Con espacio o tabulador delante: el blob entero, no un trozo de otro.
+        Some(blob) => format!(
+            "if grep -v '^[[:space:]]*#' \"$f\" 2>/dev/null | grep -qF -e {sp} -e {tab}; then \
+             echo 'mterm: {KEY_OTHER_OPTIONS_TEXT}' >&2; exit {KEY_OTHER_OPTIONS}; fi; ",
+            sp = shell_quote(&format!(" {blob}")),
+            tab = shell_quote(&format!("\t{blob}")),
+        ),
+        None => String::new(),
+    };
     format!(
-        "f=~/.ssh/authorized_keys && {{ grep -qxF -- {q} \"$f\" 2>/dev/null || \
-         {{ if [ -s \"$f\" ] && [ -n \"$(tail -c 1 \"$f\")\" ]; then echo >> \"$f\"; fi; printf '%s\\n' {q} >> \"$f\"; }}; }}"
+        "(f=~/.ssh/authorized_keys; grep -qxF -- {q} \"$f\" 2>/dev/null && exit 0; {other}\
+         if [ -s \"$f\" ] && [ -n \"$(tail -c 1 \"$f\")\" ]; then echo >> \"$f\"; fi; printf '%s\\n' {q} >> \"$f\")"
     )
+}
+
+/// Código de salida del script de [append_key_script] cuando la clave ya está con otras opciones.
+pub const KEY_OTHER_OPTIONS: i32 = 3;
+const KEY_OTHER_OPTIONS_TEXT: &str =
+    "esa clave ya está en ~/.ssh/authorized_keys con otras opciones; borra esa línea y vuelve a instalarla";
+
+/// El blob en base64 de una línea de authorized_keys (`[opciones] tipo blob [comentario]`).
+fn key_blob(line: &str) -> Option<&str> {
+    let mut it = line.split_whitespace();
+    while let Some(tok) = it.next() {
+        if tok.starts_with("ssh-") || tok.starts_with("ecdsa-") || tok.starts_with("sk-") {
+            return it.next().filter(|b| b.starts_with("AAAA"));
+        }
+    }
+    None
 }
 
 /// Comillas simples de shell POSIX: `'` se escribe `'\''`.
@@ -350,6 +384,35 @@ mod tests {
         let got = std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
         std::fs::remove_dir_all(&home).ok();
         assert_eq!(got, format!("{prev}\n{line}\n"), "en su propia línea, una sola vez y tal cual");
+    }
+
+    #[test]
+    fn la_misma_clave_con_otras_opciones_no_se_da_por_instalada() {
+        let home = std::env::temp_dir().join(format!("mterm-ik-op-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        let blob = "AAAAC3NzaC1lZDI1NTE5AAAAIExample";
+        let plain = format!("ssh-ed25519 {blob} movil");
+        let restricted = format!("restrict,pty ssh-ed25519 {blob} movil");
+        let run = |line: &str| {
+            std::process::Command::new("sh").arg("-c").arg(install_key_script(line).unwrap()).env("HOME", &home).output().unwrap()
+        };
+        let keys = home.join(".ssh/authorized_keys");
+        // Sin restricciones ya puesta: la restringida no se añade y sale con su código.
+        std::fs::write(&keys, format!("{plain}\n")).unwrap();
+        let out = run(&restricted);
+        assert_eq!(out.status.code(), Some(KEY_OTHER_OPTIONS));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("otras opciones"));
+        assert_eq!(std::fs::read_to_string(&keys).unwrap(), format!("{plain}\n"));
+        // Y al revés.
+        std::fs::write(&keys, format!("{restricted}\n")).unwrap();
+        assert_eq!(run(&plain).status.code(), Some(KEY_OTHER_OPTIONS));
+        // La misma línea exacta sigue siendo «ya está»; una comentada no cuenta.
+        assert!(run(&restricted).status.success());
+        std::fs::write(&keys, format!("# {plain}\n")).unwrap();
+        assert!(run(&restricted).status.success());
+        let got = std::fs::read_to_string(&keys).unwrap();
+        std::fs::remove_dir_all(&home).ok();
+        assert_eq!(got, format!("# {plain}\n{restricted}\n"));
     }
 
     #[test]

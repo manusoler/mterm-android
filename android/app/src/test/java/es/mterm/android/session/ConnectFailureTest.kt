@@ -25,4 +25,10 @@ class ConnectFailureTest {
         assert(nestedSshFailure("salió con Some(255): Host key verification failed.", "A", "B").startsWith("A aún no conoce la huella de B"))
         assertEquals("B: el servidor no contesta", nestedSshFailure("ssh: connect to host b port 22: Connection timed out", "A", "B"))
     }
+
+    @Test fun claveYaPuestaConOtrasOpciones() {
+        val core = "esa clave ya está en ~/.ssh/authorized_keys con otras opciones; borra esa línea y vuelve a instalarla"
+        assert(connectFailure("error", core, "A").startsWith("A: la clave del móvil ya está"))
+        assert(nestedSshFailure("salió con Some(3): mterm: $core", "A", "B").startsWith("B: la clave del móvil ya está"))
+    }
 }

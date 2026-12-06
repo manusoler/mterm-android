@@ -563,6 +563,27 @@ mod tests {
     }
 
     #[test]
+    fn comando_de_instalacion_con_otras_opciones_avisa_sin_cerrar_el_shell() {
+        // La misma clave ya está sin restricciones: no se añade, avisa y el shell sigue vivo
+        // (lo que venga detrás en el shell pegado se ejecuta).
+        let blob = "AAAAC3NzaC1lZDI1NTE5AAAAIExample";
+        let prev = format!("ssh-ed25519 {blob} movil\n");
+        let cmd = format!("{}; echo \"sigue $?\"", install_command(&format!("restrict ssh-ed25519 {blob} movil")));
+        for shell in ["sh", "bash", "zsh"] {
+            let home = std::env::temp_dir().join(format!("mterm-install-op-{shell}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join(".ssh")).unwrap();
+            std::fs::write(home.join(".ssh/authorized_keys"), &prev).unwrap();
+            let Ok(out) = std::process::Command::new(shell).arg("-c").arg(&cmd).env("HOME", &home).output() else { continue };
+            let got = std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
+            let _ = std::fs::remove_dir_all(&home);
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "sigue 3\n", "{shell}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("otras opciones"), "{shell}");
+            assert_eq!(got, prev, "{shell}");
+        }
+    }
+
+    #[test]
     fn vista_previa() {
         let p = preview(b"\x1b[32mok\x1b[0m", 4, 1);
         assert_eq!(&p[..2], &[4, 1]);

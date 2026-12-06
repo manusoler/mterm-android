@@ -15,6 +15,8 @@ fun friendlyError(raw: String?): String? {
         "os error 110" in m || "timed out" in m || "no contesta" in m -> "el servidor no contesta"
         "lookup address" in m || "name or service not known" in m || "no address associated" in m ||
             "nodename nor servname" in m -> "no se encuentra el servidor (¿está bien escrito el nombre?)"
+        // El script de instalar la clave: la misma clave ya está con otras opciones.
+        "con otras opciones" in m -> "la clave del móvil ya está en su authorized_keys con otras opciones (con o sin restricciones) y es la que vale: borra esa línea y vuelve a instalarla"
         "os error 104" in m || "connection reset" in m || "broken pipe" in m || "os error 32" in m -> "se cortó la conexión"
         else -> null
     }
