@@ -270,12 +270,12 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     Box {
                         Chip("", selected = paneMenu, color = MtermColors.accent, icon = Icons.Default.OpenWith, desc = "Cambiar de pane", onClick = { paneMenu = true })
                         DropdownMenu(expanded = paneMenu, onDismissRequest = { paneMenu = false }) {
-                            for ((icon, dir, words) in listOf(
-                                Triple(Icons.Default.West, "left", "a la izquierda"), Triple(Icons.Default.South, "down", "abajo"),
-                                Triple(Icons.Default.North, "up", "arriba"), Triple(Icons.Default.East, "right", "a la derecha"),
+                            for ((icon, dir, label) in listOf(
+                                Triple(Icons.Default.West, "left", "Pane a la izquierda"), Triple(Icons.Default.South, "down", "Pane de abajo"),
+                                Triple(Icons.Default.North, "up", "Pane de arriba"), Triple(Icons.Default.East, "right", "Pane a la derecha"),
                             )) {
                                 DropdownMenuItem(
-                                    text = { Text("Pane de $words") },
+                                    text = { Text(label) },
                                     leadingIcon = { Icon(icon, null, tint = MtermColors.accent) },
                                     onClick = { paneMenu = false; session.command("pane.focus $dir") },
                                 )
