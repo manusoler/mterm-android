@@ -210,10 +210,26 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         // cambiar el portapapeles mientras se usa otra app. Lo que llega en segundo
         // plano se pierde a propósito (el flujo no guarda mensajes).
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Un programa que haga sonar la campana o mande avisos en bucle no tiene el móvil
+            // vibrando sin parar ni una cola de Toasts: una vibración cada 400 ms como mucho, y
+            // cada aviso sustituye al anterior (el mismo texto, una vez cada 3 s).
+            var lastBell = 0L
+            var toast: Toast? = null
+            var lastText = ""
+            var lastTextAt = 0L
             session.messages.collect { m ->
+                val now = android.os.SystemClock.elapsedRealtime()
                 when (m) {
-                    is TerminalSession.Message.Notice -> Toast.makeText(context, m.text, Toast.LENGTH_SHORT).show()
-                    TerminalSession.Message.Bell -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    is TerminalSession.Message.Notice -> if (m.text != lastText || now - lastTextAt > 3_000) {
+                        lastText = m.text
+                        lastTextAt = now
+                        toast?.cancel()
+                        toast = Toast.makeText(context, m.text, Toast.LENGTH_SHORT).also { it.show() }
+                    }
+                    TerminalSession.Message.Bell -> if (now - lastBell > 400) {
+                        lastBell = now
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    }
                     // Tope de tamaño antes de decodificar (base64 de ~1 MB).
                     is TerminalSession.Message.Clipboard -> if (m.base64.length <= MAX_CLIPBOARD_B64) runCatching {
                         copyToClipboard(context, "mterm", String(Base64.decode(m.base64, Base64.DEFAULT)), "El programa copió al portapapeles")
