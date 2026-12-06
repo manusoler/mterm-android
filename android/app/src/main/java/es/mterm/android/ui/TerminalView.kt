@@ -434,7 +434,21 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         }, 300)
     }
 
+    /**
+     * Si se puede escribir. Con la sesión terminada no: se oculta el teclado y tocar la
+     * terminal no lo vuelve a abrir (taparía media pantalla sin nada que escribir).
+     */
+    var acceptsInput = true
+        set(value) {
+            field = value
+            if (!value) {
+                imeWanted = false
+                ViewCompat.getWindowInsetsController(this)?.hide(WindowInsetsCompat.Type.ime())
+            }
+        }
+
     fun showKeyboard() {
+        if (!acceptsInput) return
         requestFocus()
         context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
     }

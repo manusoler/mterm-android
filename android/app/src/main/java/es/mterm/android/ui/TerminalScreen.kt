@@ -256,6 +256,8 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             }
         }
     }
+    val ended = status is Status.Ended
+    LaunchedEffect(ended) { view.acceptsInput = !ended }
     // La vista raíz de la ventana, que sigue viva cuando la terminal ya no está.
     val root = LocalView.current
     DisposableEffect(Unit) {
@@ -283,7 +285,6 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             Target.Shell -> "shell"
         }
         val tabsLayout = layout.takeUnless { session.isShell }
-        val ended = status is Status.Ended
         val waiting = waitingHere
 
         @Composable
