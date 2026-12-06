@@ -23,6 +23,9 @@ import es.mterm.android.data.Agent
 import es.mterm.android.data.Server
 import es.mterm.android.session.Target
 import es.mterm.android.ui.MainActivity
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -106,8 +109,19 @@ class AgentWatchService : Service() {
                     try {
                         remote.watchAgents().use { w ->
                             failures = 0
-                            while (currentCoroutineContext().isActive) {
-                                w.poll(POLL_MS)?.let { synchronized(last) { check(server, Agent.listFromJson(it)) } }
+                            // El plazo del poll es largo: al cancelar (servidor quitado o sin
+                            // avisos) se le despierta en vez de esperar a que venza.
+                            coroutineScope {
+                                // Otra corrutina (otro hilo) que, al cancelarse junto a esta, cierra
+                                // el watch: el poll bloqueado vuelve enseguida.
+                                val waker = launch { try { awaitCancellation() } finally { w.close() } }
+                                try {
+                                    while (isActive) {
+                                        w.poll(POLL_MS)?.let { synchronized(last) { check(server, Agent.listFromJson(it)) } }
+                                    }
+                                } finally {
+                                    waker.cancel()
+                                }
                             }
                         }
                     } catch (e: MtermException) {
@@ -121,6 +135,9 @@ class AgentWatchService : Service() {
                         }
                     }
                 } catch (e: MtermException) {
+                    // Cancelado a medio poll (el watch ya cerrado): la conexión es compartida y
+                    // está bien, no hay que tirarla.
+                    currentCoroutineContext().ensureActive()
                     app.connections.drop(server.id)
                     if (e.kind == "hostkey-changed" || e.kind == "hostkey-unknown" || e.kind == "auth") {
                         // Esto no se arregla solo: decirlo (una vez) en vez de dejar de avisar en
@@ -266,7 +283,8 @@ class AgentWatchService : Service() {
         private const val ONGOING_ID = 1
         private const val ALERT_ID = 2
         private const val PROBLEM_ID = 3
-        private const val POLL_MS = 5_000
+        /** Solo es el plazo hasta volver a comprobar si se ha cancelado: [AgentWatch.close] lo despierta antes. */
+        private const val POLL_MS = 60_000
 
         /**
          * Arranca o para el servicio según haya servidores con avisos. Sin

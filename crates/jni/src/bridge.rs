@@ -167,7 +167,7 @@ impl RemoteH {
         let (tx, rx) = mpsc::unbounded_channel();
         let stream = rt().block_on(self.0.proxy())?;
         let task = rt().spawn(async move { daemon::watch_agents(stream, tx).await });
-        Ok(WatchH { rx: Mutex::new(rx), task })
+        Ok(WatchH { rx: Mutex::new(rx), task, wake: tokio::sync::Notify::new() })
     }
 
     pub fn attach(&self, session: &str, cols: u16, rows: u16) -> Res<ConnH> {
@@ -214,6 +214,7 @@ pub fn agents_json(list: &[mterm_mobile_core::protocol::AgentInfo]) -> Value {
 pub struct WatchH {
     rx: Mutex<mpsc::UnboundedReceiver<Vec<mterm_mobile_core::protocol::AgentInfo>>>,
     task: tokio::task::JoinHandle<anyhow::Result<()>>,
+    wake: tokio::sync::Notify,
 }
 
 impl WatchH {
@@ -222,7 +223,14 @@ impl WatchH {
     /// conexión se cortó.
     pub fn poll(&self, timeout: Duration) -> Res<Option<String>> {
         let mut rx = self.rx.lock().unwrap();
-        let mut last = match rt().block_on(async { tokio::time::timeout(timeout, rx.recv()).await }) {
+        let got = rt().block_on(async {
+            tokio::select! {
+                r = tokio::time::timeout(timeout, rx.recv()) => Some(r),
+                _ = self.wake.notified() => None,
+            }
+        });
+        let Some(got) = got else { return Ok(None) };
+        let mut last = match got {
             Err(_) => return Ok(None),
             Ok(None) => return Err(Failure::other("se cortó la conexión con el daemon")),
             Ok(Some(list)) => list,
@@ -235,6 +243,12 @@ impl WatchH {
 
     pub fn close(&self) {
         self.task.abort();
+    }
+
+    /// Hace volver al `poll` en curso (o al próximo) con `Ok(None)`: así el plazo puede ser
+    /// largo sin que cancelar el vigilante tenga que esperarlo.
+    pub fn wake(&self) {
+        self.wake.notify_one();
     }
 }
 
@@ -525,6 +539,30 @@ mod tests {
         let p = preview(b"\x1b[32mok\x1b[0m", 4, 1);
         assert_eq!(&p[..2], &[4, 1]);
         assert_eq!(p[HEADER], 'o' as i32);
+    }
+
+    /// El vigilante espera listas con un plazo largo: `wake` lo hace volver enseguida, sin error.
+    #[test]
+    fn wake_despierta_al_poll_del_vigilante() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let w = std::sync::Arc::new(WatchH {
+            rx: Mutex::new(rx),
+            task: rt().spawn(async { std::future::pending::<anyhow::Result<()>>().await }),
+            wake: tokio::sync::Notify::new(),
+        });
+        let w2 = w.clone();
+        let t = std::time::Instant::now();
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            w2.wake();
+        });
+        assert!(matches!(w.poll(Duration::from_secs(60)), Ok(None)));
+        assert!(t.elapsed() < Duration::from_secs(5));
+        waker.join().unwrap();
+        // Y las listas siguen llegando como antes.
+        tx.send(Vec::new()).unwrap();
+        assert_eq!(w.poll(Duration::from_secs(1)).unwrap().as_deref(), Some("[]"));
+        w.close();
     }
 
     #[test]

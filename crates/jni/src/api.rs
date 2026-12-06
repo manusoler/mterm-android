@@ -239,6 +239,14 @@ pub extern "system" fn Java_es_mterm_android_core_Native_watchPoll(mut env: JNIE
     }
 }
 
+/// Hace volver al `watchPoll` en curso: para cancelar sin esperar a su plazo.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_watchWake(_env: JNIEnv, _: JClass, h: jlong) {
+    if let Some(w) = get::<WatchH>(h) {
+        w.wake();
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_es_mterm_android_core_Native_watchClose(_env: JNIEnv, _: JClass, h: jlong) {
     if let Some(w) = get::<WatchH>(h) {

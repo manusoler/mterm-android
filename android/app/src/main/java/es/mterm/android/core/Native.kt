@@ -31,6 +31,7 @@ object Native {
     @JvmStatic external fun watchAgents(h: Long): Long
     @JvmStatic external fun watchPoll(h: Long, timeoutMs: Int): String?
     @JvmStatic external fun watchClose(h: Long)
+    @JvmStatic external fun watchWake(h: Long)
     @JvmStatic external fun attach(h: Long, session: String, cols: Int, rows: Int): Long
     @JvmStatic external fun openShell(h: Long, cols: Int, rows: Int): Long
 

@@ -51,6 +51,12 @@ class AgentWatch(h: Long) : Handle(h) {
     /** La próxima lista (JSON), `null` si no llega en el plazo; lanza si se cortó. */
     fun poll(timeoutMs: Int): String? = with { Native.watchPoll(it, timeoutMs) }
     override fun free(h: Long) = Native.watchClose(h)
+
+    /** Como en [Conn]: el `poll` en curso tiene el cerrojo y se le despierta antes de cerrar. */
+    override fun close() {
+        runCatching { with { Native.watchWake(it) } }
+        super.close()
+    }
 }
 
 /** Una sesión de mterm conectada, o un shell. */
