@@ -333,18 +333,24 @@ const MAX_DIM: u16 = 1000;
 /// 8 MB por trama de 47 bytes) hasta que Android matase la app.
 const MAX_PANES: usize = 64;
 const MAX_CELLS: usize = 4_000_000;
+/// Lo mismo con las tablas de estilos, que se acumulan trama a trama: cada pane puede
+/// llegar a 65536 (el id es u16), pero entre todos no más que esto (unos 5 MB). Un
+/// daemon de verdad usa decenas o cientos por pane.
+const MAX_STYLES: usize = 262_144;
 
 fn cells(r: &Replica) -> usize {
     r.cols as usize * r.rows as usize
 }
 
-/// Hace sitio para `need` celdas en el pane `pane`: primero quita las réplicas de
-/// panes que no están en el layout. `false` si aun así no cabe.
-fn make_room(v: &mut View, pane: PaneId, need: usize) -> bool {
+/// Hace sitio en el pane `pane` para `need` celdas y `styles` estilos: primero quita las
+/// réplicas de panes que no están en el layout. `false` si aun así no cabe.
+fn make_room(v: &mut View, pane: PaneId, need: usize, styles: usize) -> bool {
     let fits = |v: &View| {
-        let others: usize = v.panes.iter().filter(|(id, _)| **id != pane).map(|(_, r)| cells(r)).sum();
+        let others = v.panes.iter().filter(|(id, _)| **id != pane);
+        let other_cells: usize = others.clone().map(|(_, r)| cells(r)).sum();
+        let other_styles: usize = others.map(|(_, r)| r.styles.len()).sum();
         let count = v.panes.len() + usize::from(!v.panes.contains_key(&pane));
-        others + need <= MAX_CELLS && count <= MAX_PANES
+        other_cells + need <= MAX_CELLS && other_styles + styles <= MAX_STYLES && count <= MAX_PANES
     };
     if fits(v) {
         return true;
@@ -362,7 +368,11 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
         ServerMsg::Frame(mut f) => {
             // Un daemon roto o malicioso podría pedir una pantalla de 65535×65535,
             // decenas de GB que tumbarían la app al reservarlos: se ignora.
-            if f.cols > MAX_DIM || f.rows > MAX_DIM || f.new_styles.len() > usize::from(u16::MAX) {
+            // La tabla de estilos se acumula (styles_base + los nuevos): más allá de 65536 un
+            // id u16 ya no puede usarlos, y sin tope un daemon malicioso la inflaría trama a
+            // trama hasta cientos de MB con muy pocos bytes comprimidos.
+            let styles = usize::from(f.styles_base) + f.new_styles.len();
+            if f.cols > MAX_DIM || f.rows > MAX_DIM || styles > usize::from(u16::MAX) + 1 {
                 return None;
             }
             // El tope de celdas cuenta cols×rows: las filas que traen más celdas que
@@ -380,8 +390,8 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
             }
             let pane = f.pane;
             let need = f.cols as usize * f.rows as usize;
-            let current = v.panes.get(&pane).map(cells);
-            if current.is_none_or(|c| need > c) && !make_room(&mut v, pane, need) {
+            let current = v.panes.get(&pane).map(|r| (cells(r), r.styles.len()));
+            if current.is_none_or(|(c, st)| need > c || styles > st) && !make_room(&mut v, pane, need, styles) {
                 return None;
             }
             let rows = v.panes.entry(pane).or_default().apply_owned(*f);
@@ -563,6 +573,35 @@ mod tests {
         let v = view.lock().unwrap();
         assert!(v.panes.len() <= MAX_PANES);
         assert!(v.panes.values().map(cells).sum::<usize>() <= MAX_CELLS);
+    }
+
+    #[test]
+    fn las_tablas_de_estilos_no_burlan_el_tope() {
+        // La prueba de concepto del revisor: tramas de 1×1 con styles_base = 65535 y
+        // 65535 estilos nuevos, para 128 panes: sin tope, 8 millones de estilos (~190 MB).
+        let view = Mutex::new(View::default());
+        for pane in 0..128 {
+            let ServerMsg::Frame(mut f) = frame(pane, "") else { unreachable!() };
+            f.cols = 1;
+            f.rows = 1;
+            f.styles_base = u16::MAX;
+            f.new_styles = vec![Style::default(); usize::from(u16::MAX)];
+            apply(&view, ServerMsg::Frame(f));
+        }
+        // Y tramas que, cada una dentro del límite, llenan la tabla pane a pane.
+        for pane in 200..300 {
+            let ServerMsg::Frame(mut f) = frame(pane, "") else { unreachable!() };
+            f.new_styles = vec![Style::default(); 60_000];
+            apply(&view, ServerMsg::Frame(f));
+        }
+        let v = view.lock().unwrap();
+        assert!(v.panes.values().all(|r| r.styles.len() <= usize::from(u16::MAX) + 1));
+        assert!(v.panes.values().map(|r| r.styles.len()).sum::<usize>() <= MAX_STYLES);
+        drop(v);
+        // Una trama normal con sus estilos sigue entrando.
+        let ServerMsg::Frame(mut f) = frame(1000, "hola") else { unreachable!() };
+        f.new_styles = vec![Style::default(); 3];
+        assert!(apply(&view, ServerMsg::Frame(f)).is_some());
     }
 
     #[test]
