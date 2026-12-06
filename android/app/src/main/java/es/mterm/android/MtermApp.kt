@@ -6,6 +6,8 @@ import android.os.Looper
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import es.mterm.android.core.Native
+import es.mterm.android.core.nativeLoaded
 import es.mterm.android.data.DeviceKey
 import es.mterm.android.data.KnownHosts
 import es.mterm.android.data.ServerStore
@@ -42,10 +44,12 @@ class MtermApp : Application() {
             override fun onStart(owner: LifecycleOwner) {
                 main.removeCallbacks(trim)
                 Foreground.set(true)
+                tellCore()
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 Foreground.set(false)
+                tellCore()
                 main.postDelayed(trim, TRIM_DELAY_MS)
             }
         })
@@ -53,6 +57,13 @@ class MtermApp : Application() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    /** Un solo hilo: los avisos al núcleo llegan en orden, y nunca desde el de la interfaz. */
+    private val coreNotifier = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** El keepalive del núcleo depende de si se mira la app (ver Native.setForeground). */
+    private fun tellCore() {
+        if (nativeLoaded) coreNotifier.execute { Native.setForeground(Foreground.value) }
+    }
     // Un rato después de salir, no al instante: volver enseguida no tiene que reconectar.
     private val trim = Runnable { if (!Foreground.value) connections.trimIdle() }
 

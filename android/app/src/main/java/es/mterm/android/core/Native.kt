@@ -5,10 +5,22 @@ package es.mterm.android.core
  * llamarlas desde `Dispatchers.IO`, nunca desde el hilo de la interfaz.
  * Los `Long` son handles; no usarlos directamente: ver [Remote] y [Conn].
  */
+/**
+ * El núcleo ya está cargado. Fuera de [Native] a propósito: leer un miembro de [Native] lo
+ * cargaría, y antes de cargarlo no hay conexiones a las que avisar de nada.
+ */
+@Volatile var nativeLoaded = false
+    private set
+
 object Native {
     init {
         System.loadLibrary("mterm_mobile")
+        nativeLoaded = true
+        setForeground(es.mterm.android.Foreground.value)
     }
+
+    /** Primer o segundo plano: con la app a la vista, keepalive cada 15 s; si no, cada 60 s. */
+    @JvmStatic external fun setForeground(fg: Boolean)
 
     @JvmStatic external fun generateKey(comment: String): String
     @JvmStatic external fun normalizeKey(pem: String, passphrase: String?): String

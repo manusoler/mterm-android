@@ -114,6 +114,12 @@ pub extern "system" fn Java_es_mterm_android_core_Native_installCommand(mut env:
     jstr(&mut env, &bridge::install_command(&line))
 }
 
+/// La app pasa a primer o segundo plano: cada cuánto se comprueban las conexiones.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_setForeground(_: JNIEnv, _: JClass, fg: jboolean) {
+    mterm_mobile_core::ssh::set_foreground(fg == JNI_TRUE);
+}
+
 // ───────────────────────────── Servidores ─────────────────────────────
 
 #[unsafe(no_mangle)]

@@ -147,8 +147,53 @@ impl client::Handler for Client {
 
 /// Una conexión SSH abierta con un servidor.
 pub struct Remote {
-    handle: Handle<Client>,
+    handle: Arc<Handle<Client>>,
     pub server: Server,
+}
+
+/// ¿Está la app a la vista? Con ella a la vista se comprueba la conexión cada
+/// [`FAST_KEEPALIVE`]; si no (solo vigila el servicio de avisos), cada [`SLOW_KEEPALIVE`].
+static FOREGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_foreground(fg: bool) {
+    FOREGROUND.store(fg, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Con la app a la vista: enterarse pronto de que la conexión murió (el móvil cambia de
+/// red y se duerme) y reconectar, mejor que quedarse colgado.
+const FAST_KEEPALIVE: Duration = Duration::from_secs(15);
+/// En segundo plano: cada keepalive despierta la radio del móvil, y con 15 s apenas
+/// llegaba a dormir. 60 s aguanta los NAT de casi todas las operadoras; los cambios de
+/// red ya los ve la app y reabre la conexión.
+const SLOW_KEEPALIVE: Duration = Duration::from_secs(60);
+
+/// Ping cada [`FAST_KEEPALIVE`] mientras la app esté a la vista; tres sin respuesta
+/// cierran la conexión. El keepalive de russh ([`SLOW_KEEPALIVE`]) sigue debajo siempre.
+fn spawn_fast_keepalive(handle: std::sync::Weak<Handle<Client>>) {
+    tokio::spawn(async move {
+        let mut misses = 0;
+        loop {
+            tokio::time::sleep(FAST_KEEPALIVE).await;
+            let Some(h) = handle.upgrade() else { break };
+            if h.is_closed() {
+                break;
+            }
+            if !FOREGROUND.load(std::sync::atomic::Ordering::Relaxed) {
+                misses = 0;
+                continue;
+            }
+            match tokio::time::timeout(FAST_KEEPALIVE, h.send_ping()).await {
+                Ok(Ok(())) => misses = 0,
+                _ => {
+                    misses += 1;
+                    if misses >= 3 {
+                        let _ = h.disconnect(Disconnect::ByApplication, "", "es").await;
+                        break;
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Lo que devuelve un comando ejecutado en el servidor.
@@ -162,9 +207,8 @@ pub struct Output {
 impl Remote {
     pub async fn connect(server: &Server, auth: Auth, policy: HostKeyPolicy) -> Result<Remote, ConnectError> {
         let config = Arc::new(client::Config {
-            // Un móvil cambia de red y se duerme: mejor enterarse pronto de que
-            // la conexión murió y reconectar que quedarse colgado.
-            keepalive_interval: Some(Duration::from_secs(15)),
+            // El de fondo, largo; con la app a la vista, además, spawn_fast_keepalive.
+            keepalive_interval: Some(SLOW_KEEPALIVE),
             keepalive_max: 3,
             // Comprimir si el servidor deja (OpenSSH ofrece zlib@openssh.com, que
             // empieza tras autenticarse): la salida de una terminal baja 6-7 veces
@@ -214,6 +258,8 @@ impl Remote {
         if !ok {
             return Err(ConnectError::AuthRejected);
         }
+        let handle = Arc::new(handle);
+        spawn_fast_keepalive(Arc::downgrade(&handle));
         Ok(Remote { handle, server: server.clone() })
     }
 
