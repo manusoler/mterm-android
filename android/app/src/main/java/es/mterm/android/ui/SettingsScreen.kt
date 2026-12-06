@@ -21,6 +21,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -102,6 +109,28 @@ fun SettingsScreen(nav: Nav) {
                 app.settings.watchInterval = interval.toInt()
                 AgentWatchService.sync(context)
             })
+            var lockDetail by remember { mutableStateOf(app.settings.lockScreenDetail) }
+            SwitchRow(
+                "Detalle en la pantalla de bloqueo",
+                "Si no, con el móvil bloqueado solo se ve «Un agente te necesita» y el servidor.",
+                lockDetail,
+            ) { lockDetail = it; app.settings.lockScreenDetail = it }
         }
+    }
+}
+
+/** Un ajuste de sí o no: toda la fila se pulsa, y TalkBack la lee como un interruptor. */
+@Composable
+fun SwitchRow(title: String, help: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            help?.let { SupportingText(it) }
+        }
+        Spacer(Modifier.width(16.dp))
+        Switch(checked, onCheckedChange = null)
     }
 }

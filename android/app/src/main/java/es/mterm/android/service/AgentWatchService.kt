@@ -258,7 +258,16 @@ class AgentWatchService : Service() {
             .putExtra(MainActivity.EXTRA_TOKEN, MainActivity.openToken(this))
         val pi = PendingIntent.getActivity(this, key.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val title = if (a.state == "error") "${a.profile} terminó con error" else "${a.profile} te necesita"
+        // Con el móvil bloqueado, por defecto solo que hay un aviso y de qué servidor: la
+        // pregunta del agente puede llevar rutas, nombres de proyecto o código.
+        val public = NotificationCompat.Builder(this, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_mterm)
+            .setContentTitle("Un agente te necesita · ${server.label}")
+            .setContentIntent(pi)
+            .build()
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
+            .setVisibility(if (MtermApp.instance.settings.lockScreenDetail) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(public)
             .setSmallIcon(R.drawable.ic_stat_mterm)
             .setContentTitle("$title · ${server.label}")
             .setContentText(a.detail ?: "${a.projectName} (sesión ${a.session})")

@@ -1,6 +1,7 @@
 package es.mterm.android.data
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -28,6 +29,11 @@ class Settings(context: Context) {
     var watchInterval: Int
         get() = prefs.getInt("watch_interval", 20)
         set(v) = prefs.edit().putInt("watch_interval", v.coerceIn(10, 600)).apply()
+
+    /** Los avisos de agentes enseñan su detalle con el móvil bloqueado (si no, uno genérico). */
+    var lockScreenDetail: Boolean
+        get() = prefs.getBoolean("lock_screen_detail", false)
+        set(v) = prefs.edit { putBoolean("lock_screen_detail", v) }
 
     companion object {
         const val MIN_FONT = 7f
