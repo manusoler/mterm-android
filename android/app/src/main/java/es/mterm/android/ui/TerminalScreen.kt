@@ -146,7 +146,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
 
             override fun onInput(data: ByteArray) {
                 // Escribir con la vista en el historial: volver abajo, como en el PC.
-                if (!session.isShell && (shown[0]?.snapshot?.scrollOffset ?: 0) > 0) session.command("view.bottom")
+                if ((shown[0]?.snapshot?.scrollOffset ?: 0) > 0) session.command("view.bottom")
                 session.input(data)
             }
 
@@ -156,7 +156,8 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     // Pantalla alternativa (less, vim, htop…): el dedo manda flechas.
                     val k = if (lines > 0) Key.UP else Key.DOWN
                     repeat(kotlin.math.abs(lines)) { session.input(KeyEncoder.key(k, cursorKeysApp = snap.cursorKeysApp)) }
-                } else if (!session.isShell) {
+                } else {
+                    // Historial: el de mterm lo lleva el daemon; el de un shell SSH, el núcleo.
                     session.command("view.scroll $lines")
                 }
             }
@@ -310,7 +311,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
                 // En el historial, que se note y que se pueda volver al final de un toque.
-                if (scrolledBack > 0 && !session.isShell) {
+                if (scrolledBack > 0) {
                     Text(
                         "↓ Abajo ($scrolledBack ${if (scrolledBack == 1) "línea" else "líneas"})",
                         color = MtermColors.bg,
@@ -610,7 +611,7 @@ private val PALETTE = listOf(
     PaletteEntry("Cerrar pane", "pane.close", confirm = "Se cierra el pane y lo que corre en él.", group = "Panes"),
     PaletteEntry("Buscar en el historial…", "view.search", "Texto", group = "Historial"),
     PaletteEntry("Buscar siguiente", "view.search_next", group = "Historial"),
-    PaletteEntry("Ir abajo del historial", "view.bottom", group = "Historial"),
+    PaletteEntry("Ir abajo del historial", "view.bottom", mtermOnly = false, group = "Historial"),
 )
 
 @Composable

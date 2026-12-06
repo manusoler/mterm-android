@@ -251,11 +251,14 @@ pub struct ConnH {
     theme: Theme,
     /// Despierta un `poll` en curso al cerrar ([`ConnH::wake`]): así puede esperar mucho sin sondear.
     closed: tokio::sync::Notify,
+    /// Shell sin mterm: cuántas filas hacia atrás se mira el historial y cuánto medía este
+    /// al fijarlas, para que lo que llega nuevo no mueva lo que se está leyendo.
+    shell_view: Mutex<(usize, usize)>,
 }
 
 impl ConnH {
     fn new(kind: Kind, rx: mpsc::UnboundedReceiver<Update>) -> Self {
-        ConnH { kind, rx: Mutex::new(rx), theme: Theme::default(), closed: tokio::sync::Notify::new() }
+        ConnH { kind, rx: Mutex::new(rx), theme: Theme::default(), closed: tokio::sync::Notify::new(), shell_view: Mutex::new((0, 0)) }
     }
 
     pub fn input(&self, data: Vec<u8>) {
@@ -282,7 +285,10 @@ impl ConnH {
     /// Comando de mterm por nombre (`tab.new`, `pane.focus_id 3`, `view.scroll -5`…).
     /// `false` si no se entiende o la conexión es un shell.
     pub fn command(&self, text: &str) -> bool {
-        let Kind::Mterm(a) = &self.kind else { return false };
+        let a = match &self.kind {
+            Kind::Mterm(a) => a,
+            Kind::Shell(sh) => return self.shell_scroll(sh, text),
+        };
         match parse_command(text) {
             Some(c) => {
                 a.command(c);
@@ -290,6 +296,23 @@ impl ConnH {
             }
             None => false,
         }
+    }
+
+    /// El historial de un shell sin mterm se recorre aquí (`view.scroll`, `view.scroll_page`,
+    /// `view.bottom`): el daemon no interviene.
+    fn shell_scroll(&self, sh: &Shell, text: &str) -> bool {
+        let t = sh.term.lock().unwrap();
+        let (len, rows) = (t.scrollback().len(), t.grid().lines);
+        let mut v = self.shell_view.lock().unwrap();
+        let now = shell_offset(*v, len);
+        let next = match parse_command(text) {
+            Some(Command::Scroll(n)) => now as i64 + n as i64,
+            Some(Command::ScrollPage(n)) => now as i64 + n as i64 * rows.saturating_sub(1).max(1) as i64,
+            Some(Command::ScrollToBottom) => 0,
+            _ => return false,
+        };
+        *v = (next.clamp(0, len as i64) as usize, len);
+        true
     }
 
     pub fn close(&self) {
@@ -351,7 +374,11 @@ impl ConnH {
                 let pane = if pane == 0 { v.layout.focus } else { pane };
                 v.panes.get(&pane).map(|r| Snapshot::from_replica(&self.theme, r))
             }
-            Kind::Shell(s) => Some(Snapshot::from_terminal(&self.theme, &s.term.lock().unwrap())),
+            Kind::Shell(s) => {
+                let t = s.term.lock().unwrap();
+                let offset = shell_offset(*self.shell_view.lock().unwrap(), t.scrollback().len());
+                Some(Snapshot::from_terminal_scrolled(&self.theme, &t, offset))
+            }
         }
     }
 
@@ -383,6 +410,12 @@ pub fn parse_command(text: &str) -> Option<Command> {
         "tab.close_at" => arg.parse::<u32>().ok().map(Command::CloseTabAt),
         _ => mterm_mobile_core::protocol::keymap::parse_palette(text),
     }
+}
+
+/// Filas hacia atrás de ahora en el historial de un shell: las fijadas más las que han
+/// entrado desde entonces (sin pasar de su principio). Fijadas en 0, se sigue el final.
+fn shell_offset((offset, len_then): (usize, usize), len_now: usize) -> usize {
+    if offset == 0 { 0 } else { (offset + len_now.saturating_sub(len_then)).min(len_now) }
 }
 
 fn update_json(u: Update) -> Value {
@@ -437,6 +470,17 @@ pub const SHELL: PaneId = SHELL_PANE;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_historial_del_shell_no_se_mueve_con_lo_nuevo() {
+        // Al final se sigue el final.
+        assert_eq!(shell_offset((0, 100), 150), 0);
+        // 10 hacia atrás con 100 en el historial; entran 5 más: 15 para ver lo mismo.
+        assert_eq!(shell_offset((10, 100), 105), 15);
+        // Sin pasar del principio (el historial ya está lleno y no crece).
+        assert_eq!(shell_offset((10, 100), 100), 10);
+        assert_eq!(shell_offset((100, 100), 120), 120);
+    }
 
     #[test]
     fn comandos() {

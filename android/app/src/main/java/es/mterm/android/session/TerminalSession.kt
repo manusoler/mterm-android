@@ -164,7 +164,11 @@ class TerminalSession(
             _messages.tryEmit(Message.Notice("Sin conexión: la orden no se ha enviado"))
             return false
         }
-        return runCatching { c.command(text) }.getOrDefault(false)
+        val ok = runCatching { c.command(text) }.getOrDefault(false)
+        // En un shell el historial se recorre en el núcleo: no llega ningún aviso de pantalla
+        // nueva, así que se pide aquí la foto.
+        if (ok && isShell) _screen.value++
+        return ok
     }
 
     /** Hay conexión con el servidor (para distinguir «sin conexión» de «orden no entendida»). */

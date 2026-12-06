@@ -187,13 +187,30 @@ impl Snapshot {
 
     /// Del emulador local de un shell sin mterm.
     pub fn from_terminal(theme: &Theme, t: &Terminal) -> Snapshot {
+        Self::from_terminal_scrolled(theme, t, 0)
+    }
+
+    /// Como [`Snapshot::from_terminal`], pero `offset` filas hacia atrás en el historial
+    /// (recortado a lo que hay; en la pantalla alternativa no hay historial).
+    pub fn from_terminal_scrolled(theme: &Theme, t: &Terminal, offset: usize) -> Snapshot {
         let g = t.grid();
-        let mut s = Self::build(theme, g.cols as u16, g.lines as u16, |i| g.rows.get(i).map(|r| r.cells.as_slice()), |c| *t.styles().get(c.style));
-        s.wrapped = (0..g.lines).map(|i| g.rows.get(i).is_some_and(|r| r.wrapped)).collect();
+        let sb = t.scrollback();
+        let offset = if t.is_alt_screen() { 0 } else { offset.min(sb.len()) };
+        // Las filas que se ven: primero las `offset` más recientes del historial, luego la
+        // pantalla. Las del historial pueden venir descomprimidas: se guardan aquí.
+        let old: Vec<_> = (0..offset.min(g.lines)).map(|r| sb.get(offset - 1 - r)).collect();
+        let row = |r: usize| -> Option<&vt::grid::Row> {
+            if r < old.len() { old[r].as_deref() } else { g.rows.get(r - offset) }
+        };
+        let mut s = Self::build(theme, g.cols as u16, g.lines as u16, |i| row(i).map(|r| r.cells.as_slice()), |c| *t.styles().get(c.style));
+        s.wrapped = (0..g.lines).map(|i| row(i).is_some_and(|r| r.wrapped)).collect();
         let cur = t.cursor();
-        s.cursor = t.modes().contains(Modes::CURSOR_VISIBLE).then_some((cur.row as u16, cur.col as u16));
+        let visible = t.modes().contains(Modes::CURSOR_VISIBLE) && offset == 0;
+        s.cursor = visible.then_some((cur.row as u16, cur.col as u16));
         s.title = Some(t.title().to_string()).filter(|t| !t.is_empty());
         s.flags = flags_of(t.modes(), t.is_alt_screen(), t.mouse_mode());
+        s.scroll_offset = offset as u32;
+        s.scrollback_len = sb.len() as u32;
         s
     }
 
@@ -254,5 +271,27 @@ mod tests {
         let s = Snapshot::from_terminal(&Theme::default(), &t);
         assert_eq!((s.row_text(0), s.row_text(1)), ("abc ef".to_string(), " ghi".to_string()));
         assert_eq!(s.text(), "abc ef ghi\nxy");
+    }
+
+    #[test]
+    fn historial_del_shell() {
+        let mut t = Terminal::new(4, 3);
+        for i in 1..=6 {
+            t.feed(format!("l{i}\r\n").as_bytes());
+        }
+        // Pantalla: l5, l6 y la línea vacía del cursor; historial: l1..l4.
+        let theme = Theme::default();
+        let s = Snapshot::from_terminal_scrolled(&theme, &t, 0);
+        assert_eq!((s.row_text(0), s.scroll_offset, s.scrollback_len), ("l5".to_string(), 0, 4));
+        assert!(s.cursor.is_some());
+        let s = Snapshot::from_terminal_scrolled(&theme, &t, 2);
+        assert_eq!((s.row_text(0), s.row_text(1), s.row_text(2)), ("l3".to_string(), "l4".to_string(), "l5".to_string()));
+        assert_eq!(s.cursor, None);
+        // Más allá del principio: se queda en la primera línea del historial.
+        let s = Snapshot::from_terminal_scrolled(&theme, &t, 99);
+        assert_eq!((s.row_text(0), s.scroll_offset), ("l1".to_string(), 4));
+        // En la pantalla alternativa no hay historial.
+        t.feed(b"\x1b[?1049h");
+        assert_eq!(Snapshot::from_terminal_scrolled(&theme, &t, 2).scroll_offset, 0);
     }
 }
