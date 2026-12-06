@@ -21,6 +21,7 @@ import es.mterm.android.R
 import es.mterm.android.core.MtermException
 import es.mterm.android.data.Agent
 import es.mterm.android.data.Server
+import es.mterm.android.session.NetworkWatcher
 import es.mterm.android.session.Target
 import es.mterm.android.ui.MainActivity
 import kotlinx.coroutines.ensureActive
@@ -100,6 +101,8 @@ class AgentWatchService : Service() {
         app.connections.hold(server.id)
         try {
             while (currentCoroutineContext().isActive) {
+                // La red con la que se intenta: si cambia, lo que se espere ya no vale.
+                val net = NetworkWatcher.changes.value
                 try {
                     val remote = app.connections.get(server)
                     if (problem) {
@@ -111,18 +114,25 @@ class AgentWatchService : Service() {
                             failures = 0
                             // El plazo del poll es largo: al cancelar (servidor quitado o sin
                             // avisos) se le despierta en vez de esperar a que venza.
+                            val netChanged = java.util.concurrent.atomic.AtomicBoolean(false)
                             coroutineScope {
                                 // Otra corrutina (otro hilo) que, al cancelarse junto a esta, cierra
                                 // el watch: el poll bloqueado vuelve enseguida.
                                 val waker = launch { try { awaitCancellation() } finally { w.close() } }
+                                // Red nueva (wifi ↔ datos): la conexión de la anterior está muerta
+                                // aunque aún no lo sepa (el keepalive tardaría ~45 s): se deja el
+                                // poll y se vuelve a conectar ya, como hacen las terminales.
+                                val onNet = launch { NetworkWatcher.changes.first { it != net }; netChanged.set(true); w.close() }
                                 try {
-                                    while (isActive) {
+                                    while (isActive && !netChanged.get()) {
                                         w.poll(POLL_MS)?.let { synchronized(last) { check(server, Agent.listFromJson(it)) } }
                                     }
                                 } finally {
                                     waker.cancel()
+                                    onNet.cancel()
                                 }
                             }
+                            if (netChanged.get()) app.connections.drop(server.id)
                         }
                     } catch (e: MtermException) {
                         if (e.kind != "unsupported") throw e
@@ -146,9 +156,14 @@ class AgentWatchService : Service() {
                         if (!problem) problem = notifyProblem(server, e.kind)
                         withTimeoutOrNull(5 * 60_000L) { app.connections.opened.first { it == server.id } }
                     } else {
-                        // Sin red o servidor caído: conexión nueva tras una espera creciente.
+                        // Sin red o servidor caído: conexión nueva tras una espera creciente, o en
+                        // cuanto vuelva o cambie la red (al salir del metro, el aviso no puede
+                        // esperar al siguiente reintento).
                         failures++
-                        delay(minOf(60_000L, 2_000L shl minOf(failures, 5)))
+                        val changed = withTimeoutOrNull(minOf(60_000L, 2_000L shl minOf(failures, 5))) {
+                            NetworkWatcher.changes.first { it != net }
+                        }
+                        if (changed != null) failures = 0
                     }
                 }
             }
