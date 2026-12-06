@@ -95,6 +95,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -280,7 +281,12 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             // La pestaña activa siempre a la vista (al crear una, al lanzar un agente…).
             val active = l.tabs.indexOfFirst { it.active }
             // También si cambia su título (más largo, ya no cabe donde estaba).
-            LaunchedEffect(active, l.tabs.getOrNull(active)?.title) { if (active >= 0) rowState.animateScrollToItem(active) }
+            // Con la anterior asomando: si la activa quedara pegada al borde, las de la
+            // izquierda desaparecerían sin pista y parecería que se han cerrado.
+            val peek = with(LocalDensity.current) { 40.dp.roundToPx() }
+            LaunchedEffect(active, l.tabs.getOrNull(active)?.title) {
+                if (active >= 0) rowState.animateScrollToItem(active, if (active > 0) -peek else 0)
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f), state = rowState, verticalAlignment = Alignment.CenterVertically) {
                     itemsIndexed(l.tabs) { i, tab ->
