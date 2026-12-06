@@ -405,9 +405,13 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             modifier = Modifier.fillMaxWidth(0.95f),
             title = { Text("Selecciona y copia") },
             text = {
-                // Sin reajustar las líneas: lo que se ve es lo que se copia.
-                SelectionContainer(Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
-                    Text(text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MtermColors.fg, softWrap = false)
+                // Sin reajustar las líneas: lo que se ve es lo que se copia. Se abre por el
+                // final, como la terminal: lo que se quiere copiar suele ser lo último (un
+                // error, la respuesta de un agente), y sin las filas vacías de debajo del prompt.
+                val vertical = rememberScrollState()
+                LaunchedEffect(vertical.maxValue) { vertical.scrollTo(vertical.maxValue) }
+                SelectionContainer(Modifier.verticalScroll(vertical).horizontalScroll(rememberScrollState())) {
+                    Text(text.trimEnd(), fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MtermColors.fg, softWrap = false)
                 }
             },
             confirmButton = { TextButton(onClick = { showText = null }) { Text("Cerrar") } },
