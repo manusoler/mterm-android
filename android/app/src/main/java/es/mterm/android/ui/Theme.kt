@@ -21,6 +21,10 @@ object MtermColors {
     val yellow = Color(0xffe5c07b)
     val red = Color(0xffe06c75)
     val muted = Color(0xff8a8fa0)
+    /** Separadores y bordes secundarios. */
+    val outlineVariant = Color(0xff45475a)
+    /** Pista vacía de los deslizadores: 3,3:1 sobre el fondo. */
+    val track = Color(0xff6c7086)
 }
 
 @Composable
@@ -46,6 +50,12 @@ fun MtermTheme(content: @Composable () -> Unit) {
             surfaceContainerLow = MtermColors.surface,
             surfaceContainerLowest = MtermColors.bg,
             error = MtermColors.red,
+            // Sin estos, Material pone sus violetas de serie: bordes de campos y botones
+            // (#938f99) y la pista vacía de los deslizadores (#4a4458, 1,8:1 sobre el fondo).
+            outline = MtermColors.muted,
+            outlineVariant = MtermColors.outlineVariant,
+            secondaryContainer = MtermColors.track,
+            onSecondaryContainer = MtermColors.fg,
         ),
         content = content,
     )
