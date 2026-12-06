@@ -138,6 +138,11 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     val layout by session.layout.collectAsState()
     val singlePane by session.singlePane.collectAsState()
     val agents by session.agents.collectAsState()
+    // Solo los de esta sesión: el daemon manda los de todas, pero «agent.attention» busca en
+    // la abierta, y un «⚠ 1» que al pulsarlo dice «ningún agente» confunde. Los de otras
+    // sesiones se ven en la ficha del servidor. Con la sesión terminada, ninguno.
+    val ownSession = (session.target as? Target.Mterm)?.session
+    val waitingHere = if (status is Status.Ended) 0 else agents.count { it.needsYou && it.session == ownSession }
     val fontSize by app.settings.fontSize.collectAsState()
     val mods = remember { StickyMods() }
     // Salir de un shell SSH lo cierra con todo lo que corre en él (no sobrevive como una
@@ -273,13 +278,13 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         // Con poco alto (en horizontal con el teclado abierto) no caben la barra, las pestañas
         // y la fila de teclas extra: se deja solo esta para que quede sitio a la terminal.
         val compact = maxHeight < 300.dp
-        val waiting = agents.count { it.needsYou }
         val name = when (val t = session.target) {
             is Target.Mterm -> t.session
             Target.Shell -> "shell"
         }
         val tabsLayout = layout.takeUnless { session.isShell }
         val ended = status is Status.Ended
+        val waiting = waitingHere
 
         @Composable
         fun TabRow(l: Layout) {
@@ -457,7 +462,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     if (showPalette) {
         Palette(
             shell = session.isShell,
-            waiting = agents.count { it.needsYou },
+            waiting = waitingHere,
             onPick = { e ->
                 showPalette = false
                 when {
