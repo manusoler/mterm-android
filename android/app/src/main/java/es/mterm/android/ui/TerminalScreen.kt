@@ -435,8 +435,10 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 // error, la respuesta de un agente), y sin las filas vacías de debajo del prompt.
                 val vertical = rememberScrollState()
                 LaunchedEffect(vertical.maxValue) { vertical.scrollTo(vertical.maxValue) }
-                SelectionContainer(Modifier.verticalScroll(vertical).horizontalScroll(rememberScrollState())) {
-                    Text(text.trimEnd(), fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MtermColors.fg, softWrap = false)
+                SensitiveClipboard {
+                    SelectionContainer(Modifier.verticalScroll(vertical).horizontalScroll(rememberScrollState())) {
+                        Text(text.trimEnd(), fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MtermColors.fg, softWrap = false)
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { showText = null }) { Text("Cerrar") } },

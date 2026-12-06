@@ -3,6 +3,12 @@ package es.mterm.android.ui
 import android.os.Build
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.Surface
 import androidx.compose.ui.window.Dialog
@@ -108,12 +114,44 @@ fun Modifier.readableWidth(): Modifier =
  */
 fun copyToClipboard(context: Context, label: String, text: String, toast: String? = null, sensitive: Boolean = false) {
     val clip = ClipData.newPlainText(label, text)
-    if (sensitive && Build.VERSION.SDK_INT >= 33) {
-        clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
-    }
+    if (sensitive) markSensitive(clip)
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
     val msg = toast ?: "Copiado".takeIf { Build.VERSION.SDK_INT < 33 }
     msg?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+}
+
+/** Marca [clip] como sensible: Android 13+ no enseña su contenido en el aviso de «copiado». */
+private fun markSensitive(clip: ClipData) {
+    if (Build.VERSION.SDK_INT >= 33) {
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+}
+
+/**
+ * Lo que se copie dentro de [content] (p. ej. con el menú de un SelectionContainer) se marca
+ * como sensible, igual que [copyToClipboard] con `sensitive = true`: el texto de una terminal
+ * puede llevar contraseñas o tokens.
+ */
+@Composable
+fun SensitiveClipboard(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val base = LocalClipboard.current
+    val legacy = LocalClipboardManager.current
+    val clipboard = remember(base) {
+        object : Clipboard by base {
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                clipEntry?.clipData?.let(::markSensitive)
+                base.setClipEntry(clipEntry)
+            }
+        }
+    }
+    val manager = remember(legacy, context) {
+        object : androidx.compose.ui.platform.ClipboardManager by legacy {
+            override fun setText(annotatedString: AnnotatedString) =
+                copyToClipboard(context, "terminal", annotatedString.text, sensitive = true)
+        }
+    }
+    CompositionLocalProvider(LocalClipboard provides clipboard, LocalClipboardManager provides manager, content = content)
 }
 
 fun clipboardText(context: Context): String? =
