@@ -3,7 +3,7 @@
 use mterm_mobile_core::daemon::{self, Attached};
 use mterm_mobile_core::protocol::{self, Command, Dir, PaneId};
 use mterm_mobile_core::screen::{Snapshot, Theme};
-use mterm_mobile_core::ssh::shell_quote;
+use mterm_mobile_core::ssh::append_key_script;
 use mterm_mobile_core::shell::{self, Shell, SHELL_PANE};
 use mterm_mobile_core::ssh::{Auth, ConnectError, HostKeyPolicy, HostKeyProblem, Remote, Server};
 use mterm_mobile_core::{keys, Update};
@@ -65,8 +65,7 @@ pub fn public_line(pem: &str, passphrase: Option<&str>, restricted: bool) -> Res
 /// La línea va entre comillas de shell: el comentario de una clave importada puede
 /// llevar un apóstrofo («manu's portátil») o algo peor.
 pub fn install_command(line: &str) -> String {
-    let q = shell_quote(line);
-    format!("mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF {q} ~/.ssh/authorized_keys 2>/dev/null || echo {q} >> ~/.ssh/authorized_keys")
+    format!("mkdir -p ~/.ssh && chmod 700 ~/.ssh && {}", append_key_script(line))
 }
 
 // ───────────────────────────── Servidores ─────────────────────────────
@@ -520,7 +519,7 @@ mod tests {
         let pem = generate_key("yo@movil").unwrap();
         let line = public_line(&pem, None, true).unwrap();
         assert!(line.starts_with(&format!("{KEY_OPTIONS} ssh-ed25519 ")), "{line}");
-        assert!(install_command(&line).contains(&format!("echo '{line}' >> ~/.ssh/authorized_keys")));
+        assert!(install_command(&line).contains(&format!("printf '%s\\n' '{line}' >> \"$f\"")));
     }
 
     #[test]
@@ -540,6 +539,27 @@ mod tests {
         std::process::Command::new("sh").arg("-c").arg(&cmd).env("HOME", &home).status().unwrap();
         assert_eq!(std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap(), format!("{line}\n"));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn comando_de_instalacion_sin_salto_final_en_cada_shell() {
+        // Se pega en la shell del usuario: tiene que valer en sh, bash y zsh.
+        let prev = "ssh-ed25519 AAAAprevia manu@portatil";
+        let line = r"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample yo@pc\cosa";
+        let cmd = install_command(line);
+        for shell in ["sh", "bash", "zsh"] {
+            let home = std::env::temp_dir().join(format!("mterm-install-nl-{shell}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join(".ssh")).unwrap();
+            std::fs::write(home.join(".ssh/authorized_keys"), prev).unwrap();
+            let run = || std::process::Command::new(shell).arg("-c").arg(&cmd).env("HOME", &home).status();
+            let Ok(st) = run() else { continue }; // esa shell no está instalada
+            assert!(st.success(), "{shell}: {cmd}");
+            run().unwrap();
+            let got = std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
+            let _ = std::fs::remove_dir_all(&home);
+            assert_eq!(got, format!("{prev}\n{line}\n"), "{shell}");
+        }
     }
 
     #[test]

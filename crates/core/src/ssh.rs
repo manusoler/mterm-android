@@ -274,12 +274,19 @@ fn install_key_script(public_line: &str) -> Result<String> {
     if public_line.contains(['\n', '\r']) {
         bail!("clave pública con caracteres no válidos");
     }
-    let line = shell_quote(public_line);
-    let script = format!(
-        "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && \
-         (grep -qxF -- {line} ~/.ssh/authorized_keys || printf '%s\\n' {line} >> ~/.ssh/authorized_keys)"
-    );
-    Ok(script)
+    Ok(format!("umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && {}", append_key_script(public_line)))
+}
+
+/// Shell POSIX que añade `line` a `~/.ssh/authorized_keys` si no está ya. Si el fichero no
+/// acaba en salto de línea, pone uno antes: si no, la línea nueva se pegaría al comentario
+/// de la última clave y OpenSSH no la vería. `printf` y no `echo`, que en dash y zsh
+/// interpreta las barras invertidas.
+pub fn append_key_script(line: &str) -> String {
+    let q = shell_quote(line);
+    format!(
+        "f=~/.ssh/authorized_keys && {{ grep -qxF -- {q} \"$f\" 2>/dev/null || \
+         {{ if [ -s \"$f\" ] && [ -n \"$(tail -c 1 \"$f\")\" ]; then echo >> \"$f\"; fi; printf '%s\\n' {q} >> \"$f\"; }}; }}"
+    )
 }
 
 /// Comillas simples de shell POSIX: `'` se escribe `'\''`.
@@ -325,6 +332,24 @@ mod tests {
         std::fs::remove_dir_all(&home).ok();
         assert_eq!(got, format!("{line}\n"), "una sola vez y tal cual");
         assert!(install_key_script("a\nb").is_err());
+    }
+
+    #[test]
+    fn instalar_clave_sin_salto_final_ni_echo() {
+        let home = std::env::temp_dir().join(format!("mterm-ik-nl-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        let prev = "ssh-ed25519 AAAAprevia manu@portatil";
+        std::fs::write(home.join(".ssh/authorized_keys"), prev).unwrap();
+        // Con una barra invertida en el comentario, que `echo` de dash interpretaría.
+        let line = r"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample yo@pc\cosa";
+        let script = install_key_script(line).unwrap();
+        for _ in 0..2 {
+            let st = std::process::Command::new("sh").arg("-c").arg(&script).env("HOME", &home).status().unwrap();
+            assert!(st.success());
+        }
+        let got = std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
+        std::fs::remove_dir_all(&home).ok();
+        assert_eq!(got, format!("{prev}\n{line}\n"), "en su propia línea, una sola vez y tal cual");
     }
 
     #[test]
