@@ -90,7 +90,7 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
 
     /**
      * Otra densidad o escala de letra del sistema con la vista viva (la actividad no se
-     * recrea: declara `density` en configChanges): se vuelve a medir con las nuevas.
+     * recrea: declara `density` y `fontScale` en configChanges): se vuelve a medir con las nuevas.
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
