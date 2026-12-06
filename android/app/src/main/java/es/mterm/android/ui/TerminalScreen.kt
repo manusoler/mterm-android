@@ -208,7 +208,9 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 // espera, el StateFlow se queda solo con el último.
                 withFrameNanos { }
                 val snap = session.snapshot()
-                view.setSnapshot(snap)
+                // Sin conexión (sesión terminada) no hay foto: se deja la última a la vista en vez
+                // de un bloque vacío.
+                if (snap != null || view.snapshot == null) view.setSnapshot(snap)
                 scrolledBack = snap?.scrollOffset ?: 0
             }
         }
@@ -270,6 +272,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             Target.Shell -> "shell"
         }
         val tabsLayout = layout.takeUnless { session.isShell }
+        val ended = status is Status.Ended
 
         @Composable
         fun TabRow(l: Layout) {
@@ -363,7 +366,8 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     }
                     IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.MoreVert, "Comandos") }
                 }
-                tabsLayout?.let { TabRow(it) }
+                // Con la sesión terminada, pestañas y teclas ya no pueden hacer nada: fuera.
+                if (!ended) tabsLayout?.let { TabRow(it) }
             }
             StatusBanner(status, compact, onRetry = { session.retry() }, onBack = leave)
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -382,7 +386,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     )
                 }
             }
-            ExtraKeys(
+            if (!ended) ExtraKeys(
                 mods, onKey = { view.sendKey(it) }, onText = { session.input(KeyEncoder.text(it, mods.take())) }, onPaste = ::paste,
                 onMenu = if (compact) ({ showPalette = true }) else null,
                 waiting = if (compact) waiting else 0, onAttention = { session.command("agent.attention") },

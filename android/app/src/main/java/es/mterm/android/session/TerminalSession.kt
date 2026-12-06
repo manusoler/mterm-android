@@ -167,16 +167,19 @@ class TerminalSession(
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lostNoticeAt < 3_000) return
         lostNoticeAt = now
-        _messages.tryEmit(Message.Notice("Sin conexión: lo que escribes no se envía"))
+        _messages.tryEmit(Message.Notice(endedNotice() ?: "Sin conexión: lo que escribes no se envía"))
         _messages.tryEmit(Message.Bell)
     }
+
+    private fun endedNotice() = (_status.value as? Status.Ended)?.let { "${it.reason}: vuelve atrás para abrir otra" }
 
     /** Comando de mterm por nombre (`tab.new`, `pane.focus_id 3`…). */
     fun command(text: String): Boolean {
         val c = conn
         if (c == null) {
-            // Reconectando: que no parezca que el botón no hace nada.
-            _messages.tryEmit(Message.Notice("Sin conexión: la orden no se ha enviado"))
+            // Reconectando: que no parezca que el botón no hace nada. Terminada, decir eso y no
+            // que falta la red.
+            _messages.tryEmit(Message.Notice(endedNotice() ?: "Sin conexión: la orden no se ha enviado"))
             return false
         }
         val ok = runCatching { c.command(text) }.getOrDefault(false)
