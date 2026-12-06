@@ -98,6 +98,7 @@ class TerminalSession(
     private val onForeground: (Boolean) -> Unit = { fg ->
         conn?.let { c -> scope.launch { runCatching { c.setActive(fg && onTop) } } }
         if (fg) kick.trySend(Unit)
+        updatePause()
     }
 
     /** La llama [es.mterm.android.ui.Nav] cuando la terminal queda tapada o vuelve a estar arriba. */
@@ -105,6 +106,43 @@ class TerminalSession(
         if (onTop == top) return
         onTop = top
         conn?.let { c -> scope.launch { runCatching { c.setActive(top && Foreground.value) } } }
+        updatePause()
+    }
+
+    // ── En pausa: una sesión de mterm que nadie mira se desconecta ──
+    // Desactivada, el daemon sigue mandando cada pantalla: con un agente trabajando eran
+    // megas por hora y la radio sin descanso, para nada (los avisos los da el servicio).
+    // Tras PAUSE_AFTER_MS sin mirarla se suelta la conexión; al volver se reconecta y el
+    // daemon manda la pantalla entera. Un shell SSH no: no sobreviviría.
+    @Volatile private var paused = false
+    private var pauseJob: Job? = null
+
+    private fun updatePause() = synchronized(this) {
+        if (Foreground.value && onTop) {
+            pauseJob?.cancel()
+            pauseJob = null
+            if (paused) {
+                paused = false
+                if (!held && !closed) { held = true; connections.hold(server.id) }
+                kick.trySend(Unit)
+            }
+        } else if (!isShell && !paused && pauseJob == null && !closed) {
+            pauseJob = scope.launch {
+                delay(PAUSE_AFTER_MS)
+                pause()
+            }
+        }
+    }
+
+    private fun pause() = synchronized(this) {
+        pauseJob = null
+        if (closed || paused || (Foreground.value && onTop) || _status.value != Status.Connected) return
+        paused = true
+        if (held) { held = false; connections.release(server.id) }
+        // Cerrarla despierta el poll: run() ve la pausa y espera a que se vuelva a mirar.
+        conn?.let { c -> conn = null; runCatching { c.close() } }
+        // Si no la usa nadie más (el servicio de avisos), que se cierre también la SSH.
+        if (!Foreground.value) connections.trimIdle()
     }
 
     val isShell: Boolean get() = target is Target.Shell
@@ -239,11 +277,20 @@ class TerminalSession(
                 attempt = 0
                 _status.value = Status.Connected
                 runCatching { c.setActive(Foreground.value && onTop) }
+                // Conectada sin que nadie la mire (p. ej. tras un corte en segundo plano): a la pausa.
+                updatePause()
                 size?.let { (c2, r2) -> if (c2 != cols || r2 != rows) c.resize(c2, r2) }
                 focusPane?.let { c.command("pane.focus_id $it"); focusPane = null }
                 val end = pollLoop(c)
                 conn = null
                 runCatching { c.close() }
+                if (paused && !closed) {
+                    while (paused && !closed) kick.receive()
+                    if (closed) return
+                    _status.value = Status.Connecting
+                    attempt = 0
+                    continue
+                }
                 when (end) {
                     End.Closed -> return
                     End.SessionEnded -> { _status.value = Status.Ended("La sesión ha terminado"); return }
@@ -393,6 +440,8 @@ class TerminalSession(
          * que no hace falta sondear a menudo para ver si se cerró (cada vuelta despierta hilos).
          */
         private const val POLL_MS = 30_000
+        /** Sin mirar la terminal, cuánto antes de soltar la conexión (ver [pause]). */
+        private const val PAUSE_AFTER_MS = 60_000L
         /** Como mucho cuatro cambios de título por segundo (ver [setTitlesThrottled]). */
         private const val TITLE_MS = 250L
         private val closing = java.util.concurrent.CopyOnWriteArrayList<CompletableDeferred<Unit>>()
