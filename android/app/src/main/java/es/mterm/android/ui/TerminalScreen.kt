@@ -1,5 +1,9 @@
 package es.mterm.android.ui
 
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.window.DialogProperties
 import androidx.activity.compose.BackHandler
 import android.util.Base64
@@ -123,6 +127,7 @@ private class StickyMods {
 fun TerminalScreen(nav: Nav, session: TerminalSession) {
     val app = MtermApp.instance
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val status by session.status.collectAsState()
     val layout by session.layout.collectAsState()
     val singlePane by session.singlePane.collectAsState()
@@ -305,13 +310,25 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                         Chip("", selected = paneMenu, color = MtermColors.accent, icon = Icons.Default.OpenWith, desc = "Cambiar de pane", onClick = { paneMenu = true })
                         DropdownMenu(expanded = paneMenu, onDismissRequest = { paneMenu = false }) {
                             for ((icon, dir, label) in listOf(
-                                Triple(Icons.Default.West, "left", "Pane a la izquierda"), Triple(Icons.Default.South, "down", "Pane de abajo"),
-                                Triple(Icons.Default.North, "up", "Pane de arriba"), Triple(Icons.Default.East, "right", "Pane a la derecha"),
+                                Triple(Icons.Default.West, "left", "a la izquierda"), Triple(Icons.Default.South, "down", "abajo"),
+                                Triple(Icons.Default.North, "up", "arriba"), Triple(Icons.Default.East, "right", "a la derecha"),
                             )) {
                                 DropdownMenuItem(
-                                    text = { Text(label) },
+                                    text = { Text(if (dir == "left" || dir == "right") "Pane $label" else "Pane de $label") },
                                     leadingIcon = { Icon(icon, null, tint = MtermColors.accent) },
-                                    onClick = { paneMenu = false; session.command("pane.focus $dir") },
+                                    onClick = {
+                                        paneMenu = false
+                                        val before = layout?.focus
+                                        if (session.command("pane.focus $dir") && before != null) {
+                                            // El daemon no responde nada si no hay vecino en esa
+                                            // dirección: si el foco no cambia, decirlo en vez de
+                                            // dejar dudando de si el toque ha fallado.
+                                            scope.launch {
+                                                val moved = withTimeoutOrNull(8000) { session.layout.first { it != null && it.focus != before } }
+                                                if (moved == null && session.connected) Toast.makeText(context, "No hay ningún pane $label", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
                                 )
                             }
                         }
