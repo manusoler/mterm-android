@@ -377,7 +377,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                         modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(MtermColors.accent)
-                            .clickable { session.command("view.bottom") }
+                            .clickable(role = Role.Button) { session.command("view.bottom") }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
@@ -501,7 +501,7 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
         Text(text, color = color, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
         action?.let { (label, f) ->
             // Con poco alto, un botón más bajo que el mínimo de Material (sigue siendo ancho).
-            if (compact) Text(label, color = MtermColors.accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(onClick = f).padding(horizontal = 12.dp, vertical = 6.dp))
+            if (compact) Text(label, color = MtermColors.accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(role = Role.Button, onClick = f).padding(horizontal = 12.dp, vertical = 6.dp))
             else TextButton(onClick = f) { Text(label) }
         }
     }
@@ -608,7 +608,8 @@ private fun ExtraKeys(
                         else -> MtermColors.surface
                     }
                 )
-                .combinedClickable(onClick = onClick, onLongClick = onLong)
+                // Rol de botón: TalkBack las anunciaba como texto suelto.
+                .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLong)
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center,
         ) {
