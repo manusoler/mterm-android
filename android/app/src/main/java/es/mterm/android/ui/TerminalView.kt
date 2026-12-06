@@ -1,5 +1,6 @@
 package es.mterm.android.ui
 
+import android.widget.OverScroller
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
@@ -265,6 +266,37 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     private var scrollAcc = 0f
     private var scaling = false
 
+    /** Inercia tras un deslizamiento rápido por el historial. */
+    private val flinger = OverScroller(context)
+    private var flingLastY = 0
+
+    private val flingStep = object : Runnable {
+        override fun run() {
+            if (!flinger.computeScrollOffset()) return
+            val y = flinger.currY
+            val dy = y - flingLastY
+            // En un extremo del historial no hay más que ver: parar en vez de seguir mandando.
+            val s = snapshot
+            if (s != null && ((dy < 0 && s.scrollOffset == 0) || (dy > 0 && s.scrollOffset >= s.scrollbackLen))) {
+                flinger.forceFinished(true)
+                return
+            }
+            scrollLines(dy.toFloat())
+            flingLastY = y
+            postOnAnimation(this)
+        }
+    }
+
+    /** Acumula [dy] píxeles (positivo = hacia abajo, ver lo anterior) y manda líneas enteras. */
+    private fun scrollLines(dy: Float) {
+        scrollAcc += dy
+        val lines = (scrollAcc / cellH).toInt()
+        if (lines != 0) {
+            scrollAcc -= lines * cellH
+            callbacks.onScrollLines(lines)
+        }
+    }
+
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
 
@@ -276,12 +308,16 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scaling || abs(dx) > abs(dy) * 2) return false
             // Arrastrar hacia abajo = ver lo anterior.
-            scrollAcc -= dy
-            val lines = (scrollAcc / cellH).toInt()
-            if (lines != 0) {
-                scrollAcc -= lines * cellH
-                callbacks.onScrollLines(lines)
-            }
+            scrollLines(-dy)
+            return true
+        }
+
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            // En la pantalla alternativa el dedo manda flechas: ahí, sin inercia.
+            if (scaling || snapshot?.altScreen == true || abs(vx) > abs(vy) * 2) return false
+            flingLastY = 0
+            flinger.fling(0, 0, 0, vy.toInt(), 0, 0, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2)
+            postOnAnimation(flingStep)
             return true
         }
 
@@ -317,7 +353,12 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scale.onTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) scrollAcc = 0f
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Tocar para la inercia, como en cualquier lista.
+            flinger.forceFinished(true)
+            removeCallbacks(flingStep)
+            scrollAcc = 0f
+        }
         gestures.onTouchEvent(event)
         return true
     }
