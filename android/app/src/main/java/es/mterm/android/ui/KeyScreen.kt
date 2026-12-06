@@ -207,6 +207,9 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
                     pem, { pem = it }, label = { Text("Clave privada (formato OpenSSH)") },
                     placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----", fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp) },
                     minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth(),
+                    // Sin autocorrección ni sugerencias: que el teclado no corrija la clave ni
+                    // aprenda trozos de ella.
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 )
                 OutlinedTextField(
                     pass, { pass = it }, label = { Text("Frase (si tiene)") }, singleLine = true,

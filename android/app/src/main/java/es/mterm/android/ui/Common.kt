@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import es.mterm.android.service.AgentWatchService
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -172,8 +173,12 @@ fun TextPrompt(
                     label = { Text(label) },
                     singleLine = true,
                     visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                    // Lo que se pide son nombres y órdenes (sesión, perfil y opciones del agente,
+                    // búsqueda): el teclado no debe corregirlos ni ponerles mayúscula.
                     keyboardOptions = KeyboardOptions(
                         keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+                        autoCorrectEnabled = false,
+                        capitalization = KeyboardCapitalization.None,
                         imeAction = if (password) ImeAction.Go else ImeAction.Done,
                     ),
                     keyboardActions = KeyboardActions(onAny = { if (text.text.isNotBlank()) onDone(text.text) }),
