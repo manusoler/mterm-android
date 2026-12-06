@@ -107,15 +107,25 @@ class MainActivity : ComponentActivity() {
 
     /** Notificación de un agente: abrir su sesión con su pane enfocado. */
     private fun handleIntent(intent: Intent?) {
-        val serverId = intent?.getStringExtra(EXTRA_SERVER) ?: return
-        // La actividad está exportada (es la del lanzador): solo vale un intent que venga de
-        // nuestros avisos, que llevan el token de esta instalación.
-        if (intent.getStringExtra(EXTRA_TOKEN) != openToken(this)) {
+        intent ?: return
+        // La actividad está exportada (es la del lanzador): cualquier app puede mandarle un
+        // intent. Hasta Android 12, leer un extra deserializa el Bundle entero, y uno con una
+        // clase que no tenemos lanza una excepción que cerraría la app: se ignora el intent.
+        val extras = try {
+            val serverId = intent.getStringExtra(EXTRA_SERVER) ?: return
+            Triple(serverId, intent.getStringExtra(EXTRA_TOKEN), intent.getStringExtra(EXTRA_SESSION) to intent.getIntExtra(EXTRA_PANE, 0))
+        } catch (e: RuntimeException) {
+            intent.replaceExtras(null as Bundle?)
+            return
+        }
+        val (serverId, token, rest) = extras
+        // Solo vale un intent que venga de nuestros avisos, que llevan el token de esta instalación.
+        if (token != openToken(this)) {
             intent.removeExtra(EXTRA_SERVER)
             return
         }
-        val session = intent.getStringExtra(EXTRA_SESSION)
-        val pane = intent.getIntExtra(EXTRA_PANE, 0).takeIf { it > 0 }
+        val session = rest.first
+        val pane = rest.second.takeIf { it > 0 }
         intent.removeExtra(EXTRA_SERVER)
         val server = MtermApp.instance.servers.get(serverId) ?: return
         // Sin sesión (aviso de vigilancia parada): a la ficha del servidor, que es donde se arregla.
