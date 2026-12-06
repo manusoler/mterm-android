@@ -287,13 +287,25 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         }
     }
 
+    var pasteAsk by remember { mutableStateOf<String?>(null) }
     fun paste() {
         val text = clipboardText(context)
         if (text.isNullOrEmpty()) {
             Toast.makeText(context, "El portapapeles está vacío", Toast.LENGTH_SHORT).show()
             return
         }
-        session.input(KeyEncoder.paste(text, view.snapshot?.bracketedPaste == true))
+        val bracketed = view.snapshot?.bracketedPaste == true
+        if (KeyEncoder.pasteRunsCommands(text, bracketed)) pasteAsk = text else session.input(KeyEncoder.paste(text, bracketed))
+    }
+    pasteAsk?.let { text ->
+        val lines = text.trimEnd('\n', '\r').lines().size
+        AlertDialog(
+            onDismissRequest = { pasteAsk = null },
+            title = { Text("¿Pegar $lines líneas?") },
+            text = { Text("El programa no distingue lo pegado de lo tecleado: cada salto de línea será un Intro y puede ejecutar comandos.") },
+            confirmButton = { TextButton(onClick = { pasteAsk = null; session.input(KeyEncoder.paste(text, view.snapshot?.bracketedPaste == true)) }) { Text("Pegar") } },
+            dismissButton = { TextButton(onClick = { pasteAsk = null }) { Text("Cancelar") } },
+        )
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(MtermColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {

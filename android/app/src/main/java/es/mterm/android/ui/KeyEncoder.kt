@@ -89,12 +89,14 @@ object KeyEncoder {
     /**
      * Pegado: entre corchetes si el programa lo pidió, sin dejar que el texto los cierre.
      * Fuera todos los ESC (y el CSI de 8 bits), como xterm y mterm-gui: quitar solo
-     * «ESC[201~» dejaba pasar uno partido en dos que se recomponía al quitarlo.
+     * «ESC[201~» dejaba pasar uno partido en dos que se recomponía al quitarlo. También sin
+     * corchetes: un texto copiado de una web podía llevar secuencias escondidas.
      */
     fun paste(s: String, bracketed: Boolean): ByteArray {
-        val text = s.replace("\r\n", "\r").replace('\n', '\r')
-        if (!bracketed) return text.toByteArray()
-        val safe = text.filterNot { it == '\u001b' || it == '\u009b' }
-        return "$ESC[200~$safe$ESC[201~".toByteArray()
+        val text = s.replace("\r\n", "\r").replace('\n', '\r').filterNot { it == '\u001b' || it == '\u009b' }
+        return (if (bracketed) "$ESC[200~$text$ESC[201~" else text).toByteArray()
     }
+
+    /** Sin corchetes, cada salto de línea es un Intro: pegar varias líneas ejecuta comandos. */
+    fun pasteRunsCommands(s: String, bracketed: Boolean) = !bracketed && s.trimEnd('\n', '\r').any { it == '\n' || it == '\r' }
 }

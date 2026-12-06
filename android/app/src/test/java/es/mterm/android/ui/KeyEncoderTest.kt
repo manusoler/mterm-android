@@ -3,6 +3,8 @@ package es.mterm.android.ui
 import es.mterm.android.ui.KeyEncoder.Key
 import es.mterm.android.ui.KeyEncoder.Mods
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyEncoderTest {
@@ -44,5 +46,16 @@ class KeyEncoderTest {
         assertEquals("\u001b[200~x[20[201~1~echo MAL\r\u001b[201~", partido)
         assertEquals(1, Regex("\u001b\\[201~").findAll(partido).count())
         assertEquals("\u001b[200~a201~\u001b[201~", s(KeyEncoder.paste("a\u009b201~", true)))
+        // Sin corchetes tampoco pasan secuencias.
+        assertEquals("a[31mb", s(KeyEncoder.paste("a\u001b[31mb", false)))
+    }
+
+    @Test
+    fun pegado_de_varias_lineas_sin_corchetes() {
+        assertTrue(KeyEncoder.pasteRunsCommands("ls\nrm x", false))
+        assertFalse(KeyEncoder.pasteRunsCommands("ls\nrm x", true))
+        // Un solo salto al final es lo de siempre al copiar una línea: no se pregunta.
+        assertFalse(KeyEncoder.pasteRunsCommands("ls -la\n", false))
+        assertFalse(KeyEncoder.pasteRunsCommands("hola", false))
     }
 }
