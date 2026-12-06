@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import es.mterm.android.MtermApp
@@ -103,18 +104,19 @@ fun KeyScreen(nav: Nav) {
             val l = line ?: ""
             // Mientras se calcula o si no se pudo leer la clave, no hay nada que copiar ni instalar.
             val ok = line != null && !l.startsWith("error:")
+            // Texto centrado también cuando, con letra grande, un botón pasa a dos líneas.
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { copyToClipboard(context, "clave", l) }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Copiar la línea") }
+                Button(onClick = { copyToClipboard(context, "clave", l) }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Copiar la línea", textAlign = TextAlign.Center) }
                 OutlinedButton(enabled = ok, onClick = { copyToClipboard(context, "comando", Native.installCommand(l), "Comando copiado: pégalo en un shell del servidor") }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Copiar el comando que la instala")
+                    Text("Copiar el comando que la instala", textAlign = TextAlign.Center)
                 }
                 OutlinedButton(enabled = ok, onClick = {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_SUBJECT, "Clave SSH de mterm-android")
                         .putExtra(Intent.EXTRA_TEXT, "$l\n\nPara instalarla en el servidor:\n${Native.installCommand(l)}\n")
                     context.startActivity(Intent.createChooser(send, "Enviar la clave"))
-                }, modifier = Modifier.fillMaxWidth()) { Text("Compartir (correo, KDE Connect…)") }
-                OutlinedButton(onClick = { dialog = "via" }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Instalarla a través de otro servidor…") }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Compartir (correo, KDE Connect…)", textAlign = TextAlign.Center) }
+                OutlinedButton(onClick = { dialog = "via" }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Instalarla a través de otro servidor…", textAlign = TextAlign.Center) }
             }
 
             Spacer(Modifier.height(24.dp))

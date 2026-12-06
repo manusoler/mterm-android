@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import es.mterm.android.data.parseAddress
 import es.mterm.android.MtermApp
@@ -175,7 +176,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
             }
             if (existing != null) {
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmForget = true }) { Text("Olvidar la huella guardada del servidor") }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmForget = true }) { Text("Olvidar la huella guardada del servidor", textAlign = TextAlign.Center) }
                 Spacer(Modifier.height(8.dp))
                 TextButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmDelete = true }) { Text("Borrar servidor", color = MtermColors.red) }
             }
