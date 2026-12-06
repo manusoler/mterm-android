@@ -73,6 +73,12 @@ pub struct HostKeyPolicy {
     pub accept: Option<String>,
 }
 
+/// Algoritmos de clave de host que se aceptan: los de russh menos `ssh-rsa` (firma con SHA-1,
+/// que OpenSSH desactivó en la 8.8). Con RSA se sigue aceptando rsa-sha2-256/512.
+fn host_key_algorithms() -> Vec<russh::keys::Algorithm> {
+    russh::Preferred::DEFAULT.key.iter().filter(|a| !matches!(a, russh::keys::Algorithm::Rsa { hash: None })).cloned().collect()
+}
+
 pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
@@ -169,6 +175,7 @@ impl Remote {
                     russh::compression::ZLIB,
                     russh::compression::NONE,
                 ]),
+                key: std::borrow::Cow::Owned(host_key_algorithms()),
                 ..Default::default()
             },
             ..Default::default()
@@ -183,6 +190,16 @@ impl Remote {
             Ok(Err(e)) => {
                 if let Some(p) = problem.lock().unwrap().take() {
                     return Err(ConnectError::HostKey(p));
+                }
+                if let russh::Error::NoCommonAlgo { kind: russh::AlgorithmKind::Key, theirs, .. } = &e
+                    && theirs.iter().any(|a| a == "ssh-rsa")
+                {
+                    return Err(anyhow!(
+                        "{}:{} solo ofrece claves de host ssh-rsa con SHA-1, que ya no se aceptan: actualiza su OpenSSH (7.2 o más)",
+                        server.host,
+                        server.port
+                    )
+                    .into());
                 }
                 return Err(anyhow::Error::from(e).context(format!("conectar con {}:{}", server.host, server.port)).into());
             }
@@ -437,6 +454,14 @@ mod tests {
         assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, None)).unwrap(), Some(HostKeyProblem::Unknown { fingerprint: fp.clone(), key_type: "ed25519" }));
         assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, Some(fp))).unwrap(), None);
         assert_eq!(host_key_verdict("h", 2222, &k, &policy(&d, None)).unwrap(), None);
+    }
+
+    #[test]
+    fn sin_ssh_rsa_con_sha1() {
+        let algs = host_key_algorithms();
+        assert!(!algs.contains(&russh::keys::Algorithm::Rsa { hash: None }));
+        assert!(algs.contains(&russh::keys::Algorithm::Rsa { hash: Some(russh::keys::HashAlg::Sha256) }));
+        assert!(algs.contains(&russh::keys::Algorithm::Ed25519));
     }
 
     #[test]
