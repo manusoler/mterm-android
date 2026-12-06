@@ -161,7 +161,12 @@ fun KeyScreen(nav: Nav) {
                     importError = "No es una clave privada OpenSSH válida, o la frase no es la suya."
                 }
             }
-        }, onCancel = { dialog = null; importError = null })
+        }, onCancel = {
+            dialog = null
+            importError = null
+            // Lo pegado no se ha importado, pero una clave privada no se queda en el portapapeles.
+            clearClipboardIf(context) { it.contains("PRIVATE KEY") }
+        })
         "via" -> ViaServerDialog(app.servers.servers.collectAsState().value, onDone = { via, target ->
             dialog = null
             busy = "Instalando la clave en ${target.label} a través de ${via.label}…"
