@@ -465,6 +465,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             // El verbo de la entrada (Renombrar, Buscar, Lanzar) en el botón, y renombrar parte del nombre actual.
             confirm = e.label.substringBefore(' '),
             initial = promptInitial,
+            wrap = e.command == "agent.launch",
             onDone = {
             prompt = null
             if (!session.command("${e.command} ${it.trim()}") && session.connected) Toast.makeText(context, "No se entendió el comando", Toast.LENGTH_SHORT).show()

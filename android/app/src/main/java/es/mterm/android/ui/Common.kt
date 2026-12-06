@@ -162,6 +162,8 @@ fun TextPrompt(
     password: Boolean = false,
     confirm: String = "Aceptar",
     help: String? = null,
+    /** Una línea larga que se ve entera, partida en varias (la petición a un agente). */
+    wrap: Boolean = false,
     onDone: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -180,9 +182,12 @@ fun TextPrompt(
                 help?.let { Text(it); Spacer(Modifier.height(8.dp)) }
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it },
+                    // Partida solo a la vista: lo que se manda es una línea (un Intro de un teclado
+                    // físico no la corta).
+                    onValueChange = { text = if (wrap) it.copy(text = it.text.replace('\n', ' ')) else it },
                     label = { Text(label) },
-                    singleLine = true,
+                    singleLine = !wrap,
+                    maxLines = if (wrap) 5 else 1,
                     visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                     // Lo que se pide son nombres y órdenes (sesión, perfil y opciones del agente,
                     // búsqueda): el teclado no debe corregirlos ni ponerles mayúscula.
