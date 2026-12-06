@@ -116,7 +116,7 @@ fun ServerHomeScreen(nav: Nav, id: String) {
     var askSession by remember { mutableStateOf(false) }
     var askPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<Outcome?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(reload) {
@@ -254,10 +254,10 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                             r.use { it.installKey(app.deviceKey.publicLine(app.settings.restrictedKey)) }
                         }
                         reload++
-                        "Clave instalada"
+                        Outcome(true, "Clave instalada", "Desde ahora el móvil entra en ${server.label} con su clave, sin contraseña.")
                     } catch (e: MtermException) {
-                        if (e.kind == "auth") "Contraseña rechazada (o el servidor no admite contraseñas)"
-                        else "No se pudo instalar: ${connectFailure(e.kind, e.message, server.label)}."
+                        if (e.kind == "auth") Outcome(false, "Contraseña rechazada", "O el servidor no admite entrar con contraseña.")
+                        else Outcome.failed("No se pudo instalar", connectFailure(e.kind, e.message, server.label))
                     }
                     busy = null
                     result = msg

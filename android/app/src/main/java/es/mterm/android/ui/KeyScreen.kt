@@ -71,7 +71,7 @@ fun KeyScreen(nav: Nav) {
     var line by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<Outcome?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(restricted, version) {
@@ -155,7 +155,7 @@ fun KeyScreen(nav: Nav) {
                     app.connections.dropAll()
                     version++
                     dialog = null
-                    result = "Clave importada"
+                    result = Outcome(true, "Clave importada", "Instala su línea en los servidores para poder entrar con ella.")
                 } else {
                     // El diálogo sigue abierto con lo escrito: basta corregir la frase.
                     importError = "No es una clave privada OpenSSH válida, o la frase no es la suya."
@@ -168,11 +168,11 @@ fun KeyScreen(nav: Nav) {
             scope.launch {
                 val msg = run {
                     val l = line?.takeUnless { it.startsWith("error:") }
-                        ?: return@run "No se pudo instalar: no se puede leer la clave del móvil."
+                        ?: return@run Outcome.failed("No se pudo instalar", "no se puede leer la clave del móvil")
                     val remote = try {
                         app.connections.get(via)
                     } catch (e: MtermException) {
-                        return@run "No se pudo instalar: ${connectFailure(e.kind, e.message, via.label)}."
+                        return@run Outcome.failed("No se pudo instalar", connectFailure(e.kind, e.message, via.label))
                     }
                     val cmd = Native.installCommand(l)
                     // Destino entre comillas y tras «--»: un espacio o un «-» al principio
@@ -182,9 +182,9 @@ fun KeyScreen(nav: Nav) {
                         withContext(Dispatchers.IO) {
                             remote.exec("ssh -o BatchMode=yes -o ConnectTimeout=10 $sshTarget ${shellQuote(cmd)}")
                         }
-                        "Clave instalada en ${target.label} a través de ${via.label}"
+                        Outcome(true, "Clave instalada", "En ${target.label}, a través de ${via.label}.")
                     } catch (e: MtermException) {
-                        "No se pudo instalar: ${nestedSshFailure(e.message, via.label, target.label)}."
+                        Outcome.failed("No se pudo instalar", nestedSshFailure(e.message, via.label, target.label))
                     }
                 }
                 busy = null

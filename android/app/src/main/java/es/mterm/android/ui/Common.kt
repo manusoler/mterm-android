@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -258,6 +260,24 @@ fun BusyDialog(text: String) {
 
 /** El resultado de una de esas operaciones, para leerlo con calma (un Toast se pierde). */
 @Composable
-fun ResultDialog(text: String, onClose: () -> Unit) {
-    AlertDialog(onDismissRequest = onClose, text = { Text(text) }, confirmButton = { TextButton(onClick = onClose) { Text("Aceptar") } })
+fun ResultDialog(outcome: Outcome, onClose: () -> Unit) {
+    // Éxito y fallo se distinguen de un vistazo: título, icono y color (no solo color).
+    AlertDialog(
+        onDismissRequest = onClose,
+        icon = {
+            if (outcome.ok) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MtermColors.green)
+            else Icon(Icons.Filled.Error, contentDescription = null, tint = MtermColors.red)
+        },
+        title = { Text(outcome.title) },
+        text = outcome.text?.let { { Text(it) } },
+        confirmButton = { TextButton(onClick = onClose) { Text("Cerrar") } },
+    )
+}
+
+/** Cómo acabó una operación larga (instalar, importar), para [ResultDialog]. */
+data class Outcome(val ok: Boolean, val title: String, val text: String? = null) {
+    companion object {
+        fun failed(title: String, reason: String) =
+            Outcome(false, title, reason.replaceFirstChar { it.uppercase() }.let { if (it.endsWith('.') || it.endsWith(')')) it else "$it." })
+    }
 }
