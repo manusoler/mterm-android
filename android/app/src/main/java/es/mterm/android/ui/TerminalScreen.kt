@@ -328,7 +328,9 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                                             // dirección: si el foco no cambia, decirlo en vez de
                                             // dejar dudando de si el toque ha fallado.
                                             scope.launch {
-                                                val moved = withTimeoutOrNull(8000) { session.layout.first { it != null && it.focus != before } }
+                                                // El layout nuevo llega en una ida y vuelta: con 8 s
+                                                // el aviso tardaba tanto que no parecía respuesta al toque.
+                                                val moved = withTimeoutOrNull(2500) { session.layout.first { it != null && it.focus != before } }
                                                 if (moved == null && session.connected) Toast.makeText(context, "No hay ningún pane $label", Toast.LENGTH_SHORT).show()
                                             }
                                         }
