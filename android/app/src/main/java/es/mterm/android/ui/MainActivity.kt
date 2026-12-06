@@ -25,6 +25,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import es.mterm.android.MtermApp
 import es.mterm.android.session.Target
@@ -45,6 +46,10 @@ class MainActivity : ComponentActivity() {
                         LockScreen { authenticate("Desbloquear mterm") { AppLock.unlocked() } }
                         return@Surface
                     }
+                    // Con una terminal a la vista, la miniatura de Recientes sale en blanco: en ella se
+                    // leerían comandos y salidas. Sin FLAG_SECURE, que impediría también las capturas.
+                    val terminal = nav.top is Screen.Terminal
+                    LaunchedEffect(terminal) { if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!terminal) }
                     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
                     // Avanzar entra por la derecha y volver, por la izquierda: corto, para que se note
                     // la dirección sin hacer esperar.
