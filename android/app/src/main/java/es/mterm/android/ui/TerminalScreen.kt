@@ -96,6 +96,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.ViewCompat
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
@@ -264,7 +265,12 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         view.post { view.showKeyboard() }
         // Al salir (flecha Volver, otra pantalla), el teclado que abrió la terminal se va con
         // ella: si no, se queda en la ficha y en la lista, donde no hay nada que escribir.
-        onDispose { ViewCompat.getWindowInsetsController(root)?.hide(WindowInsetsCompat.Type.ime()) }
+        onDispose {
+            ViewCompat.getWindowInsetsController(root)?.run {
+                hide(WindowInsetsCompat.Type.ime())
+                show(WindowInsetsCompat.Type.statusBars()) // por si se fue en modo compacto
+            }
+        }
     }
 
     fun paste() {
@@ -280,6 +286,14 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         // Con poco alto (en horizontal con el teclado abierto) no caben la barra, las pestañas
         // y la fila de teclas extra: se deja solo esta para que quede sitio a la terminal.
         val compact = maxHeight < 300.dp
+        // En modo compacto la barra de estado se oculta (vuelve deslizando desde arriba): en
+        // horizontal con el teclado, sus 24 dp eran fila y media de terminal.
+        LaunchedEffect(compact) {
+            ViewCompat.getWindowInsetsController(root)?.run {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (compact) hide(WindowInsetsCompat.Type.statusBars()) else show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
         val name = when (val t = session.target) {
             is Target.Mterm -> t.session
             Target.Shell -> "shell"
