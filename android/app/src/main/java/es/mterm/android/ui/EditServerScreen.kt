@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -97,7 +98,9 @@ fun EditServerScreen(nav: Nav, id: String?) {
 
     Scaffold(topBar = { BackBar(if (existing == null) "Nuevo servidor" else "Editar servidor", nav, onBack = { if (dirty) confirmDiscard = true else nav.pop() }) }) { pad ->
         Column(
-            Modifier.padding(pad).readableWidth().padding(ScreenMargin).verticalScroll(rememberScrollState()).imePadding(),
+            // imePadding antes del desplazamiento: dentro, el margen del teclado se desplazaba con
+            // el contenido y el campo con foco quedaba tapado.
+            Modifier.padding(pad).consumeWindowInsets(pad).imePadding().readableWidth().verticalScroll(rememberScrollState()).padding(ScreenMargin),
         ) {
             OutlinedTextField(name, { name = it }, label = { Text("Nombre (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
