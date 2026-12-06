@@ -111,3 +111,23 @@ data class Layout(val cols: Int, val rows: Int, val tabs: List<Tab>, val panes: 
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 
 fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key).takeIf { has(key) }
+
+/** Lo que se escribe en el campo del host, repartido: lo que no venga, null. */
+data class Address(val user: String?, val host: String, val port: String?)
+
+/**
+ * «usuario@host:puerto», la costumbre de ssh, en sus partes: pegado en el campo del host,
+ * dejaba un servidor imposible («audit@host:2222» con el puerto 22). Una IPv6 va sola
+ * (`fe80::1`) o entre corchetes si lleva puerto (`[fe80::1]:2222`).
+ */
+fun parseAddress(input: String): Address {
+    var rest = input.trim()
+    val user = rest.substringBefore('@', "").ifEmpty { null }
+    rest = rest.substringAfter('@')
+    if (rest.startsWith("[") && "]" in rest) {
+        val port = rest.substringAfter("]").removePrefix(":").ifEmpty { null }
+        return Address(user, rest.substring(1, rest.indexOf(']')), port)
+    }
+    if (rest.count { it == ':' } == 1) return Address(user, rest.substringBefore(':'), rest.substringAfter(':').ifEmpty { null })
+    return Address(user, rest, null)
+}

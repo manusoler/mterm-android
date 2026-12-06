@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import es.mterm.android.data.parseAddress
 import es.mterm.android.MtermApp
 import es.mterm.android.data.Server
 import es.mterm.android.service.AgentWatchService
@@ -60,7 +61,8 @@ fun EditServerScreen(nav: Nav, id: String?) {
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAsked = true }
 
     val portBad = port.toIntOrNull() !in 1..65535
-    val valid = host.isNotBlank() && user.isNotBlank() && !portBad
+    val hostBad = host.any { it.isWhitespace() || it == '/' }
+    val valid = host.isNotBlank() && !hostBad && user.isNotBlank() && !portBad
     // Por qué «Guardar» está desactivado.
     // Atrás con cambios sin guardar pregunta antes de perderlos.
     val dirty = name != (existing?.name ?: "") || host != (existing?.host ?: "") || user != (existing?.user ?: "") ||
@@ -76,7 +78,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Seguir editando") } },
         )
     }
-    val missing = listOfNotNull("el host".takeIf { host.isBlank() }, "el usuario".takeIf { user.isBlank() }, "un puerto válido".takeIf { portBad })
+    val missing = listOfNotNull("el host".takeIf { host.isBlank() }, "un host válido".takeIf { hostBad }, "el usuario".takeIf { user.isBlank() }, "un puerto válido".takeIf { portBad })
 
     Scaffold(topBar = { BackBar(if (existing == null) "Nuevo servidor" else "Editar servidor", nav, onBack = { if (dirty) confirmDiscard = true else nav.pop() }) }) { pad ->
         Column(
@@ -87,7 +89,17 @@ fun EditServerScreen(nav: Nav, id: String?) {
             // Aire entre campos: pegados, la etiqueta flotante del siguiente tocaba el borde.
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                host, { host = it.trim() }, label = { Text("Host o IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                host,
+                {
+                    // «usuario@host:puerto» escrito o pegado aquí: cada parte a su campo.
+                    val a = parseAddress(it)
+                    host = a.host
+                    a.user?.let { u -> user = u }
+                    a.port?.filter(Char::isDigit)?.ifEmpty { null }?.let { p -> port = p }
+                },
+                label = { Text("Host o IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                isError = hostBad,
+                supportingText = if (hostBad) ({ Text("Solo el nombre o la IP, sin espacios ni rutas") }) else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Next),
             )
             Spacer(Modifier.height(8.dp))
