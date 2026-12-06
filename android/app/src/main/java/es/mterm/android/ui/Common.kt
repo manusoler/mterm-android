@@ -102,8 +102,16 @@ fun Modifier.readableWidth(): Modifier =
  * superponía, así que solo sale en versiones anteriores. Un [toast] propio, que dice algo más
  * (qué hacer con ello, o que lo copió un programa), sale siempre.
  */
-fun copyToClipboard(context: Context, label: String, text: String, toast: String? = null) {
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+/**
+ * [sensitive]: lo que sale de una terminal (puede ser un token o una contraseña): el sistema no
+ * lo enseña en su vista previa y los teclados con historial del portapapeles no lo guardan.
+ */
+fun copyToClipboard(context: Context, label: String, text: String, toast: String? = null, sensitive: Boolean = false) {
+    val clip = ClipData.newPlainText(label, text)
+    if (sensitive && Build.VERSION.SDK_INT >= 33) {
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
     val msg = toast ?: "Copiado".takeIf { Build.VERSION.SDK_INT < 33 }
     msg?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
 }

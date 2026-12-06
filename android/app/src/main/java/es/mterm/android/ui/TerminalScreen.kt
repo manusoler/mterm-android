@@ -246,7 +246,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     }
                     // Tope de tamaño antes de decodificar (base64 de ~1 MB).
                     is TerminalSession.Message.Clipboard -> if (m.base64.length <= MAX_CLIPBOARD_B64) runCatching {
-                        copyToClipboard(context, "mterm", String(Base64.decode(m.base64, Base64.DEFAULT)), "El programa copió al portapapeles")
+                        copyToClipboard(context, "mterm", String(Base64.decode(m.base64, Base64.DEFAULT)), "El programa copió al portapapeles", sensitive = true)
                     }
                 }
             }
@@ -414,7 +414,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             text = {
                 Column {
                     TextButton(onClick = { showMenu = false; paste() }) { Text("Pegar") }
-                    TextButton(onClick = { showMenu = false; copyToClipboard(context, "pantalla", session.screenText()) }) { Text("Copiar toda la pantalla") }
+                    TextButton(onClick = { showMenu = false; copyToClipboard(context, "pantalla", session.screenText(), sensitive = true) }) { Text("Copiar toda la pantalla") }
                     TextButton(onClick = { showMenu = false; showText = session.screenText() }) { Text("Seleccionar texto…") }
                 }
             },
@@ -450,7 +450,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 showPalette = false
                 when {
                     e.command == "paste" -> paste()
-                    e.command == "copy" -> copyToClipboard(context, "pantalla", session.screenText())
+                    e.command == "copy" -> copyToClipboard(context, "pantalla", session.screenText(), sensitive = true)
                     e.command == "select" -> showText = session.screenText()
                     e.command == "font+" -> app.settings.setFontSize(fontSize + 1)
                     e.command == "font-" -> app.settings.setFontSize(fontSize - 1)
