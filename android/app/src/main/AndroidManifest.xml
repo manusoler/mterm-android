@@ -20,11 +20,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Mterm">
 
+        <!-- taskAffinity vacía: en Android 8-10 otra app con la misma afinidad no puede meter
+             su actividad en la tarea de mterm (secuestro de tarea tipo StrandHogg). -->
         <activity
             android:name=".ui.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|smallestScreenSize|density|fontScale|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
+            android:taskAffinity=""
             android:windowSoftInputMode="adjustResize|stateUnchanged">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
