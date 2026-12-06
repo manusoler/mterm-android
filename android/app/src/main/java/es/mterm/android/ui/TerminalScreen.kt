@@ -138,7 +138,6 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     val layout by session.layout.collectAsState()
     val singlePane by session.singlePane.collectAsState()
     val agents by session.agents.collectAsState()
-    val title by session.title.collectAsState()
     val fontSize by app.settings.fontSize.collectAsState()
     val mods = remember { StickyMods() }
     // Salir de un shell SSH lo cierra con todo lo que corre en él (no sobrevive como una
@@ -291,8 +290,19 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             // Con la anterior asomando: si la activa quedara pegada al borde, las de la
             // izquierda desaparecerían sin pista y parecería que se han cerrado.
             val peek = with(LocalDensity.current) { 40.dp.roundToPx() }
+            var shownActive by remember { mutableStateOf(-1) }
             LaunchedEffect(active, l.tabs.getOrNull(active)?.title) {
-                if (active >= 0) rowState.animateScrollToItem(active, if (active > 0) -peek else 0)
+                if (active < 0) return@LaunchedEffect
+                if (active == shownActive) {
+                    // Solo ha cambiado el título (un agente lo anima sin parar): si tras medirlo
+                    // sigue cabiendo entera, no se mueve la fila.
+                    withFrameNanos { }
+                    val info = rowState.layoutInfo
+                    val item = info.visibleItemsInfo.firstOrNull { it.index == active }
+                    if (item != null && item.offset >= info.viewportStartOffset && item.offset + item.size <= info.viewportEndOffset) return@LaunchedEffect
+                }
+                shownActive = active
+                rowState.animateScrollToItem(active, if (active > 0) -peek else 0)
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f), state = rowState, verticalAlignment = Alignment.CenterVertically) {
@@ -369,7 +379,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
                     Column(Modifier.weight(1f)) {
                         Text("$name · ${session.server.label}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        title?.let { Text(it, color = MtermColors.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        PaneTitle(session)
                     }
                     if (waiting > 0) {
                         TextButton(
@@ -748,4 +758,11 @@ private fun Palette(shell: Boolean, waiting: Int, onPick: (PaletteEntry) -> Unit
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
     )
+}
+
+/** Subtítulo con el título del pane: en su propio composable, para que un título animado no recomponga toda la pantalla. */
+@Composable
+private fun PaneTitle(session: TerminalSession) {
+    val title by session.title.collectAsState()
+    title?.let { Text(it, color = MtermColors.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
