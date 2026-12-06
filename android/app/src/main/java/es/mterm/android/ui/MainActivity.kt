@@ -4,6 +4,12 @@ import android.content.Intent
 import android.content.res.Configuration
 import androidx.core.content.edit
 import android.os.Bundle
+import android.os.Build
+import android.os.CancellationSignal
+import android.app.KeyguardManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.slideOutHorizontally
@@ -33,6 +39,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MtermTheme {
                 Surface(Modifier.fillMaxSize()) {
+                    // Bloqueada: en lugar de las pantallas (no debajo), para que ni el teclado ni
+                    // TalkBack lleguen a una terminal.
+                    if (AppLock.locked) {
+                        LockScreen { authenticate("Desbloquear mterm") { AppLock.unlocked() } }
+                        return@Surface
+                    }
                     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
                     // Avanzar entra por la derecha y volver, por la izquierda: corto, para que se note
                     // la dirección sin hacer esperar.
@@ -88,6 +100,43 @@ class MainActivity : ComponentActivity() {
                 SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
             },
         )
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLock.onStart(this, MtermApp.instance.settings)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Al girar la pantalla la actividad se recrea: eso no es irse de la app.
+        if (!isChangingConfigurations) AppLock.onStop()
+    }
+
+    private var onConfirmed: (() -> Unit)? = null
+    private val confirmCredential = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) onConfirmed?.invoke()
+        onConfirmed = null
+    }
+
+    /** Huella, cara o el bloqueo del móvil; [onOk] solo si sale bien. */
+    fun authenticate(title: String, onOk: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val b = BiometricPrompt.Builder(this).setTitle(title)
+            if (Build.VERSION.SDK_INT >= 30) {
+                b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            } else {
+                @Suppress("DEPRECATION") b.setDeviceCredentialAllowed(true)
+            }
+            b.build().authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) = onOk()
+            })
+        } else {
+            val intent = getSystemService(KeyguardManager::class.java)?.createConfirmDeviceCredentialIntent(title, null)
+            if (intent == null) { onOk(); return } // sin bloqueo en el móvil: nada que confirmar
+            onConfirmed = onOk
+            confirmCredential.launch(intent)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -173,6 +222,7 @@ class MainActivity : ComponentActivity() {
         @Volatile var current: MainActivity? = null
             private set
 
-        fun visibleTerminal() = current?.nav?.visibleTerminal()
+        /** Bloqueada no se ve ninguna: los avisos de agentes salen igual. */
+        fun visibleTerminal() = current?.takeUnless { AppLock.locked }?.nav?.visibleTerminal()
     }
 }

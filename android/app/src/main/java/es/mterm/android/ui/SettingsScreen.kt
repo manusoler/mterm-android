@@ -122,6 +122,20 @@ fun SettingsScreen(nav: Nav) {
                 lockDetail,
             ) { lockDetail = it; app.settings.lockScreenDetail = it }
             Spacer(Modifier.height(24.dp))
+            SectionTitle("Bloqueo")
+            var lock by remember { mutableStateOf(app.settings.appLock) }
+            val canLock = remember { AppLock.available(context) }
+            SwitchRow(
+                "Pedir huella o el bloqueo del móvil",
+                if (canLock) "Al abrir la app y al volver tras más de ${AppLock.GRACE_MS / 60_000} minutos fuera."
+                else "Para usarlo, pon antes un bloqueo de pantalla en el móvil.",
+                lock,
+            ) { on ->
+                // Activarlo pide desbloquear una vez: que se vea que funciona antes de depender de ello.
+                if (!on) { lock = false; app.settings.appLock = false }
+                else if (canLock) (context as? MainActivity)?.authenticate("Activar el bloqueo de mterm") { lock = true; app.settings.appLock = true }
+            }
+            Spacer(Modifier.height(24.dp))
             SectionTitle("Portapapeles desde el servidor")
             SupportingText("Cuando un programa del servidor (vim, tmux…) quiere copiar algo en el portapapeles del móvil.")
             var policy by remember { mutableStateOf(app.settings.clipboardPolicy) }

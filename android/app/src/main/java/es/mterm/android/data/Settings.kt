@@ -35,6 +35,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("lock_screen_detail", false)
         set(v) = prefs.edit { putBoolean("lock_screen_detail", v) }
 
+    /** Pedir huella o el bloqueo del móvil al volver a la app (`AppLock`). */
+    var appLock: Boolean
+        get() = prefs.getBoolean("app_lock", false)
+        set(v) = prefs.edit { putBoolean("app_lock", v) }
+
     /** Qué hacer cuando un programa del servidor quiere escribir en el portapapeles (OSC 52). */
     var clipboardPolicy: ClipboardPolicy
         get() = runCatching { ClipboardPolicy.valueOf(prefs.getString("clipboard_policy", null) ?: "") }.getOrDefault(ClipboardPolicy.ASK)
