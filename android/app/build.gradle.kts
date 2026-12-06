@@ -50,6 +50,10 @@ android {
     packaging {
         jniLibs.useLegacyPackaging = false
     }
+    lint {
+        // x86_64 queda fuera de la release a propósito (ver abiFilters): la app es para móviles.
+        disable += "ChromeOsAbiSupport"
+    }
 }
 
 // ── El núcleo en Rust: `cargo ndk` deja los .so en src/main/jniLibs ──
