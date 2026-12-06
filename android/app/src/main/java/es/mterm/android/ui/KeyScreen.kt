@@ -135,7 +135,8 @@ fun KeyScreen(nav: Nav) {
             title = { Text("¿Generar una clave nueva?") },
             text = { Text("La actual deja de existir: no podrás entrar en los servidores que la tengan hasta instalar la nueva.") },
             confirmButton = {
-                TextButton(onClick = {
+                val touch = rememberTouchGuard()
+                TextButton(modifier = touch.modifier, onClick = touch.guard {
                     dialog = null
                     scope.launch {
                         withContext(Dispatchers.IO) { app.deviceKey.regenerate() }
@@ -243,7 +244,8 @@ private fun ImportDialog(error: String?, onEdit: () -> Unit, onDone: (String, St
             }
         },
         confirmButton = {
-            TextButton(enabled = pem.contains("PRIVATE KEY"), onClick = { onDone(pem.trim() + "\n", pass.ifBlank { null }) }) {
+            val touch = rememberTouchGuard()
+            TextButton(enabled = pem.contains("PRIVATE KEY"), modifier = touch.modifier, onClick = touch.guard { onDone(pem.trim() + "\n", pass.ifBlank { null }) }) {
                 Text("Sustituir", color = if (pem.contains("PRIVATE KEY")) MtermColors.red else Color.Unspecified)
             }
         },
@@ -302,7 +304,8 @@ private fun ViaServerDialog(servers: List<Server>, onDone: (Server, Server) -> U
             }
         },
         confirmButton = {
-            TextButton(enabled = via != null && target != null && via != target, onClick = { onDone(via!!, target!!) }) { Text("Instalar") }
+            val touch = rememberTouchGuard()
+            TextButton(enabled = via != null && target != null && via != target, modifier = touch.modifier, onClick = touch.guard { onDone(via!!, target!!) }) { Text("Instalar") }
         },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
     )

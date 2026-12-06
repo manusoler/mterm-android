@@ -2,6 +2,10 @@ package es.mterm.android.ui
 
 import android.os.Build
 import androidx.compose.ui.window.DialogProperties
+import android.annotation.SuppressLint
+import android.view.MotionEvent
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.ClipEntry
@@ -167,6 +171,37 @@ fun clearClipboardIf(context: Context, pred: (String) -> Boolean) {
 }
 
 /** El servidor es nuevo: enseñar la huella y preguntar. */
+/**
+ * Protege los botones que confirman algo delicado (aceptar una huella, generar o sustituir
+ * la clave, instalarla) del tapjacking: si al pulsar había otra app encima de la ventana, el
+ * toque no cuenta y se avisa. Android 12+ ya descarta esos toques; 8-11, no. Solo en esos
+ * botones, no en toda la app: con un filtro de pantalla o una burbuja de chat la terminal
+ * dejaría de responder.
+ */
+class TouchGuard(private val context: Context) {
+    private var obscured = false
+
+    @SuppressLint("InlinedApi") // PARTIALLY_OBSCURED es de Android 10; antes no llega nunca.
+    @OptIn(ExperimentalComposeUiApi::class)
+    val modifier: Modifier = Modifier.pointerInteropFilter { e ->
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            obscured = e.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+        }
+        false
+    }
+
+    fun guard(action: () -> Unit): () -> Unit = {
+        if (obscured) Toast.makeText(context, "Hay otra app encima de mterm: ciérrala para confirmar", Toast.LENGTH_LONG).show()
+        else action()
+    }
+}
+
+@Composable
+fun rememberTouchGuard(): TouchGuard {
+    val context = LocalContext.current
+    return remember(context) { TouchGuard(context) }
+}
+
 /** La clave que presenta un servidor: su huella SHA256 y su tipo (`ed25519`, `ecdsa`, `rsa`…). */
 data class HostKey(val fingerprint: String, val type: String?) {
     /** «ED25519 · SHA256:…», como la da `ssh-keygen -lf` (que pone el tipo al final). */
@@ -202,7 +237,10 @@ fun HostKeyDialog(host: String, key: HostKey, onAccept: () -> Unit, onCancel: ()
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onAccept) { Text("Es correcta, conectar") } },
+        confirmButton = {
+            val touch = rememberTouchGuard()
+            TextButton(onClick = touch.guard(onAccept), modifier = touch.modifier) { Text("Es correcta, conectar") }
+        },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
     )
 }
