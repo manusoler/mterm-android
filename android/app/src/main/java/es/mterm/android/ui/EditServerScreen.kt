@@ -66,7 +66,12 @@ fun EditServerScreen(nav: Nav, id: String?) {
     var permissionAsked by remember { mutableStateOf(existing?.notify == true || Build.VERSION.SDK_INT < 33) }
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAsked = true }
 
-    val portBad = port.toIntOrNull() !in 1..65535
+    // Lo que quedará al repartir «usuario@host:puerto» (al salir del campo o al guardar):
+    // con eso se valida, para no decir «falta el usuario» si va delante del host.
+    val parsed = parseAddress(host)
+    val effUser = parsed.user ?: user
+    val effPort = parsed.port?.filter(Char::isDigit)?.ifEmpty { null } ?: port
+    val portBad = effPort.toIntOrNull() !in 1..65535
     /** «usuario@host:puerto» escrito o pegado en el campo del host: cada parte a su campo. */
     fun splitHost(text: String) {
         val a = parseAddress(text)
@@ -74,8 +79,8 @@ fun EditServerScreen(nav: Nav, id: String?) {
         a.user?.let { user = it }
         a.port?.filter(Char::isDigit)?.ifEmpty { null }?.let { port = it }
     }
-    val hostBad = host.any { it.isWhitespace() || it == '/' }
-    val valid = host.isNotBlank() && !hostBad && user.isNotBlank() && !portBad
+    val hostBad = parsed.host.any { it.isWhitespace() || it == '/' }
+    val valid = parsed.host.isNotBlank() && !hostBad && effUser.isNotBlank() && !portBad
     // Por qué «Guardar» está desactivado.
     // Atrás con cambios sin guardar pregunta antes de perderlos.
     val dirty = name != (existing?.name ?: "") || host != (existing?.host ?: "") || user != (existing?.user ?: "") ||
@@ -94,7 +99,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
     // Al crear, el cursor en lo primero obligatorio (el nombre es opcional) y el teclado abierto.
     val hostFocus = remember { FocusRequester() }
     if (existing == null) LaunchedEffect(Unit) { hostFocus.requestFocus() }
-    val missing = listOfNotNull("el host".takeIf { host.isBlank() }, "un host válido".takeIf { hostBad }, "el usuario".takeIf { user.isBlank() }, "un puerto válido".takeIf { portBad })
+    val missing = listOfNotNull("el host".takeIf { parsed.host.isBlank() }, "un host válido".takeIf { hostBad }, "el usuario".takeIf { effUser.isBlank() }, "un puerto válido".takeIf { portBad })
 
     Scaffold(topBar = { BackBar(if (existing == null) "Nuevo servidor" else "Editar servidor", nav, onBack = { if (dirty) confirmDiscard = true else nav.pop() }) }) { pad ->
         Column(
@@ -112,6 +117,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
                 // (letra a letra, «host:» aún no lleva el puerto).
                 { if (it.length - host.length > 1) splitHost(it) else host = it.trim() },
                 label = { Text("Host o IP") }, singleLine = true,
+                placeholder = { Text("también usuario@host:puerto") },
                 modifier = Modifier.fillMaxWidth().focusRequester(hostFocus).onFocusChanged { if (!it.isFocused) splitHost(host) },
                 isError = hostBad,
                 supportingText = if (hostBad) ({ Text("Solo el nombre o la IP, sin espacios ni rutas") }) else null,
@@ -127,8 +133,8 @@ fun EditServerScreen(nav: Nav, id: String?) {
                 OutlinedTextField(
                     port, { port = it.filter(Char::isDigit) }, label = { Text("Puerto") }, singleLine = true, modifier = Modifier.weight(1f),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                    isError = portBad,
-                    supportingText = if (portBad) ({ Text("1 a 65535") }) else null,
+                    isError = port.toIntOrNull() !in 1..65535,
+                    supportingText = if (port.toIntOrNull() !in 1..65535) ({ Text("1 a 65535") }) else null,
                 )
             }
             Spacer(Modifier.height(16.dp))
