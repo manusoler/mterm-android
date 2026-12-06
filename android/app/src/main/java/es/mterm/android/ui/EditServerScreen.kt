@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
@@ -61,6 +62,13 @@ fun EditServerScreen(nav: Nav, id: String?) {
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAsked = true }
 
     val portBad = port.toIntOrNull() !in 1..65535
+    /** «usuario@host:puerto» escrito o pegado en el campo del host: cada parte a su campo. */
+    fun splitHost(text: String) {
+        val a = parseAddress(text)
+        host = a.host
+        a.user?.let { user = it }
+        a.port?.filter(Char::isDigit)?.ifEmpty { null }?.let { port = it }
+    }
     val hostBad = host.any { it.isWhitespace() || it == '/' }
     val valid = host.isNotBlank() && !hostBad && user.isNotBlank() && !portBad
     // Por qué «Guardar» está desactivado.
@@ -90,14 +98,11 @@ fun EditServerScreen(nav: Nav, id: String?) {
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 host,
-                {
-                    // «usuario@host:puerto» escrito o pegado aquí: cada parte a su campo.
-                    val a = parseAddress(it)
-                    host = a.host
-                    a.user?.let { u -> user = u }
-                    a.port?.filter(Char::isDigit)?.ifEmpty { null }?.let { p -> port = p }
-                },
-                label = { Text("Host o IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                // Pegado de una vez, se reparte al momento; tecleado, al salir del campo
+                // (letra a letra, «host:» aún no lleva el puerto).
+                { if (it.length - host.length > 1) splitHost(it) else host = it.trim() },
+                label = { Text("Host o IP") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) splitHost(host) },
                 isError = hostBad,
                 supportingText = if (hostBad) ({ Text("Solo el nombre o la IP, sin espacios ni rutas") }) else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Next),
@@ -138,6 +143,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
                 enabled = valid,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
+                    splitHost(host)
                     val saved = Server(existing?.id ?: "", name.trim(), host, port.toInt(), user, notify)
                     // Otro destino: la conexión abierta apunta al de antes.
                     if (existing != null && (existing.host != saved.host || existing.port != saved.port || existing.user != saved.user)) {
