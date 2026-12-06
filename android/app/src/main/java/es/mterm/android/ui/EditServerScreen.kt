@@ -57,6 +57,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
     var user by remember { mutableStateOf(existing?.user ?: "") }
     var notify by remember { mutableStateOf(existing?.notify ?: false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmForget by remember { mutableStateOf(false) }
     // Hasta que Android conteste al permiso no se sabe si hay que avisar de que falta.
     var permissionAsked by remember { mutableStateOf(existing?.notify == true || Build.VERSION.SDK_INT < 33) }
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAsked = true }
@@ -159,15 +160,29 @@ fun EditServerScreen(nav: Nav, id: String?) {
             }
             if (existing != null) {
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                    app.connections.drop(existing.id)
-                    val forgot = app.knownHosts.forget(existing.host, existing.port)
-                    Toast.makeText(context, if (forgot) "Huella olvidada: se preguntará al conectar" else "No había huella guardada", Toast.LENGTH_SHORT).show()
-                }) { Text("Olvidar la huella guardada del servidor") }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmForget = true }) { Text("Olvidar la huella guardada del servidor") }
                 Spacer(Modifier.height(8.dp))
                 TextButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmDelete = true }) { Text("Borrar servidor", color = MtermColors.red) }
             }
         }
+    }
+    // Olvidar la huella corta la conexión (y con ella los avisos) hasta volver a aceptarla:
+    // no al primer toque, justo debajo de «Guardar».
+    if (confirmForget && existing != null) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text("¿Olvidar la huella?") },
+            text = { Text("Al conectar se volverá a preguntar si la clave de ${existing.host} es correcta. Hasta aceptarla, no llegan avisos de sus agentes.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmForget = false
+                    app.connections.drop(existing.id)
+                    val forgot = app.knownHosts.forget(existing.host, existing.port)
+                    Toast.makeText(context, if (forgot) "Huella olvidada: se preguntará al conectar" else "No había huella guardada", Toast.LENGTH_SHORT).show()
+                }) { Text("Olvidar", color = MtermColors.red) }
+            },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancelar") } },
+        )
     }
     if (confirmDelete && existing != null) {
         AlertDialog(
