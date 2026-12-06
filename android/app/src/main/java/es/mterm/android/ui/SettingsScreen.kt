@@ -37,7 +37,13 @@ import es.mterm.android.core.Snapshot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import es.mterm.android.MtermApp
+import es.mterm.android.data.ClipboardPolicy
 import es.mterm.android.data.Settings
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
 import es.mterm.android.service.AgentWatchService
 
 /** Muestra de cómo se ve la terminal con la letra elegida (la pinta la emulación VT real). */
@@ -115,6 +121,33 @@ fun SettingsScreen(nav: Nav) {
                 "Si no, con el móvil bloqueado solo se ve «Un agente te necesita» y el servidor.",
                 lockDetail,
             ) { lockDetail = it; app.settings.lockScreenDetail = it }
+            Spacer(Modifier.height(24.dp))
+            SectionTitle("Portapapeles desde el servidor")
+            SupportingText("Cuando un programa del servidor (vim, tmux…) quiere copiar algo en el portapapeles del móvil.")
+            var policy by remember { mutableStateOf(app.settings.clipboardPolicy) }
+            Column(Modifier.selectableGroup()) {
+                for ((p, label) in listOf(
+                    ClipboardPolicy.ASK to "Preguntar cada vez",
+                    ClipboardPolicy.ALWAYS to "Copiar sin preguntar",
+                    ClipboardPolicy.NEVER to "No dejar nunca",
+                )) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .selectable(selected = policy == p, role = Role.RadioButton) { policy = p; app.settings.clipboardPolicy = p },
+                    ) {
+                        RadioButton(policy == p, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(label)
+                    }
+                }
+            }
+            var trusted by remember { mutableStateOf(app.settings.clipboardTrusted.size) }
+            if (policy == ClipboardPolicy.ASK && trusted > 0) {
+                TextButton(onClick = { app.settings.clipboardTrusted = emptySet(); trusted = 0 }) {
+                    Text("Volver a preguntar en ${if (trusted == 1) "el servidor" else "los $trusted servidores"} con «siempre»")
+                }
+            }
         }
     }
 }

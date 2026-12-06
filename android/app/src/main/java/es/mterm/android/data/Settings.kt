@@ -35,8 +35,27 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("lock_screen_detail", false)
         set(v) = prefs.edit { putBoolean("lock_screen_detail", v) }
 
+    /** Qué hacer cuando un programa del servidor quiere escribir en el portapapeles (OSC 52). */
+    var clipboardPolicy: ClipboardPolicy
+        get() = runCatching { ClipboardPolicy.valueOf(prefs.getString("clipboard_policy", null) ?: "") }.getOrDefault(ClipboardPolicy.ASK)
+        set(v) = prefs.edit { putString("clipboard_policy", v.name) }
+
+    /** Servidores (ids) a los que se dijo «siempre» al preguntar por el portapapeles. */
+    var clipboardTrusted: Set<String>
+        get() = prefs.getStringSet("clipboard_trusted", null)?.toSet() ?: emptySet()
+        set(v) = prefs.edit { putStringSet("clipboard_trusted", v) }
+
+    /** ¿Se copia sin preguntar lo que mande un programa de [serverId]? null: preguntar. */
+    fun clipboardAllowed(serverId: String): Boolean? = when (clipboardPolicy) {
+        ClipboardPolicy.ALWAYS -> true
+        ClipboardPolicy.NEVER -> false
+        ClipboardPolicy.ASK -> if (serverId in clipboardTrusted) true else null
+    }
+
     companion object {
         const val MIN_FONT = 7f
         const val MAX_FONT = 28f
     }
 }
+
+enum class ClipboardPolicy { ASK, ALWAYS, NEVER }

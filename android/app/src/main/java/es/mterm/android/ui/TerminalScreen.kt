@@ -224,6 +224,13 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             }
         }
     }
+    // Lo que un programa del servidor quiere copiar y espera respuesta (Ajustes: «Preguntar»).
+    var clipAsk by remember { mutableStateOf<String?>(null) }
+    clipAsk?.let { text -> ClipboardAskDialog(session.server.label, text) { allow, always ->
+        clipAsk = null
+        if (always) app.settings.clipboardTrusted += session.server.id
+        if (allow) copyToClipboard(context, "mterm", text, "Copiado al portapapeles", sensitive = true)
+    } }
     LaunchedEffect(session) {
         // Solo con la terminal a la vista: un programa del servidor (OSC 52) no puede
         // cambiar el portapapeles mientras se usa otra app. Lo que llega en segundo
@@ -251,7 +258,14 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     }
                     // Tope de tamaño antes de decodificar (base64 de ~1 MB).
                     is TerminalSession.Message.Clipboard -> if (m.base64.length <= MAX_CLIPBOARD_B64) runCatching {
-                        copyToClipboard(context, "mterm", String(Base64.decode(m.base64, Base64.DEFAULT)), "El programa copió al portapapeles", sensitive = true)
+                        val text = String(Base64.decode(m.base64, Base64.DEFAULT))
+                        // Cualquier programa del servidor puede mandarlo (también uno que solo se
+                        // mire con `cat`): por defecto se pregunta, con lo que se va a copiar a la vista.
+                        when (app.settings.clipboardAllowed(session.server.id)) {
+                            true -> copyToClipboard(context, "mterm", text, "El programa copió al portapapeles", sensitive = true)
+                            null -> clipAsk = text // si ya había uno esperando, vale el último
+                            false -> {}
+                        }
                     }
                 }
             }
@@ -721,6 +735,37 @@ private data class PaletteEntry(
     /** Grupo con el que sale en la paleta (subtítulo y separador). */
     val group: String = "",
 )
+
+/** ¿Copiar lo que manda un programa? Con una muestra de lo que se copiaría. */
+@Composable
+private fun ClipboardAskDialog(server: String, text: String, onAnswer: (allow: Boolean, always: Boolean) -> Unit) {
+    // Los caracteres de control no se ven: un punto en su lugar, para que no se cuele nada escondido.
+    val shown = text.take(400).map { if (it == '\n' || it == '\t' || !it.isISOControl()) it else '·' }.joinToString("")
+        .lines().take(8).joinToString("\n")
+    val more = text.length > shown.length
+    AlertDialog(
+        onDismissRequest = { onAnswer(false, false) },
+        title = { Text("¿Copiar al portapapeles?") },
+        text = {
+            Column {
+                Text("Un programa de $server quiere copiar ${text.length} ${if (text.length == 1) "carácter" else "caracteres"}:")
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    shown + if (more) "\n…" else "",
+                    fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(MtermColors.surface).padding(8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = { onAnswer(true, false) }) { Text("Copiar") }
+                TextButton(onClick = { onAnswer(true, true) }) { Text("Siempre en este servidor") }
+            }
+        },
+        dismissButton = { TextButton(onClick = { onAnswer(false, false) }) { Text("No") } },
+    )
+}
 
 /** Lo más que se acepta de un programa para el portapapeles (OSC 52), en base64. */
 private const val MAX_CLIPBOARD_B64 = 1_400_000
