@@ -98,7 +98,7 @@ async fn read_msg<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Option<Ser
 /// caracteres.
 const MAX_TEXT: usize = 300;
 
-fn clip(s: &str) -> String {
+pub(crate) fn clip(s: &str) -> String {
     let mut s = s.to_string();
     clip_in(&mut s);
     s
@@ -109,6 +109,36 @@ fn clip_in(s: &mut String) {
     if let Some((i, _)) = s.char_indices().nth(MAX_TEXT) {
         s.truncate(i);
         s.push('…');
+    }
+}
+
+/// Recorta lo que un programa del pane manda por OSC (título, cwd, notificación): no tiene
+/// tope y un texto de megas se copiaría por JNI, se pintaría y se leería en voz alta entero.
+/// El portapapeles tiene su propio tope en la app.
+pub(crate) fn clip_event(event: &mut TermEvent) {
+    match event {
+        TermEvent::Title(t) | TermEvent::Cwd(t) => clip_in(t),
+        TermEvent::Notification { title, body } => {
+            if let Some(t) = title {
+                clip_in(t);
+            }
+            clip_in(body);
+        }
+        _ => {}
+    }
+}
+
+/// Lo mismo con los textos de los agentes: el detalle lo fija cualquier programa del pane
+/// con `mterm agent-event`.
+fn clip_agents(list: &mut [AgentInfo]) {
+    for a in list {
+        for s in [&mut a.session, &mut a.profile, &mut a.cwd, &mut a.project] {
+            clip_in(s);
+        }
+        for s in [&mut a.detail, &mut a.worktree, &mut a.branch].into_iter().flatten() {
+            clip_in(s);
+        }
+        a.transcripts.clear();
     }
 }
 
@@ -179,7 +209,10 @@ pub async fn list_sessions<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Resu
 
 pub async fn list_agents<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Vec<AgentInfo>> {
     match query(stream, ClientMsg::ListAgents).await? {
-        ServerMsg::Agents(a) => Ok(a),
+        ServerMsg::Agents(mut a) => {
+            clip_agents(&mut a);
+            Ok(a)
+        }
         other => Err(unexpected(&other)),
     }
 }
@@ -219,10 +252,11 @@ where
     let mut r = BufReader::new(r);
     let mut msg = handshake(&mut r, &mut w, &ClientMsg::WatchAgents).await?;
     loop {
-        if let ServerMsg::Agents(list) = msg
-            && out.send(list).is_err()
-        {
-            return Ok(());
+        if let ServerMsg::Agents(mut list) = msg {
+            clip_agents(&mut list);
+            if out.send(list).is_err() {
+                return Ok(());
+            }
         }
         msg = match read_msg(&mut r).await? {
             Some(m) => m,
@@ -364,23 +398,13 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
             v.layout = l.clone();
             Some(Update::Layout(l))
         }
-        ServerMsg::Agents(a) => {
+        ServerMsg::Agents(mut a) => {
+            clip_agents(&mut a);
             v.agents = a.clone();
             Some(Update::Agents(a))
         }
         ServerMsg::Event { pane, mut event } => {
-            // Lo mismo con lo que los programas mandan por OSC (título, notificación, cwd).
-            // El portapapeles tiene su propio tope en la app.
-            match &mut event {
-                TermEvent::Title(t) | TermEvent::Cwd(t) => clip_in(t),
-                TermEvent::Notification { title, body } => {
-                    if let Some(t) = title {
-                        clip_in(t);
-                    }
-                    clip_in(body);
-                }
-                _ => {}
-            }
+            clip_event(&mut event);
             Some(Update::Event { pane, event })
         }
         ServerMsg::Notice(n) => Some(Update::Notice(clip(&n))),
@@ -466,6 +490,52 @@ mod tests {
         assert!(title.unwrap().len() < 400 && body.len() < 400);
         // Lo corto pasa tal cual.
         assert_eq!(ev(TermEvent::Title("vim".into())), TermEvent::Title("vim".into()));
+    }
+
+    /// En modo shell no hay daemon de por medio: los eventos de vt pasan por el mismo recorte.
+    #[test]
+    fn el_titulo_enorme_del_shell_se_recorta() {
+        let mut t = vt::Terminal::new(10, 2);
+        t.feed(format!("\x1b]2;{}\x07\x1b]9;{}\x07", "t".repeat(1 << 20), "n".repeat(1 << 20)).as_bytes());
+        let events = t.take_events();
+        assert_eq!(events.len(), 2);
+        for mut e in events {
+            clip_event(&mut e);
+            match e {
+                TermEvent::Title(t) => assert_eq!(t.chars().count(), MAX_TEXT + 1),
+                TermEvent::Notification { body, .. } => assert_eq!(body.chars().count(), MAX_TEXT + 1),
+                other => panic!("{other:?}"),
+            }
+        }
+        // Y la foto del shell tampoco copia el título entero.
+        let snap = crate::screen::Snapshot::from_terminal(&crate::screen::Theme::default(), &t);
+        assert_eq!(snap.title.unwrap().chars().count(), MAX_TEXT + 1);
+    }
+
+    #[test]
+    fn los_textos_de_los_agentes_se_recortan() {
+        let big = "d".repeat(1 << 20);
+        let mut list = vec![AgentInfo {
+            pane: 1,
+            session: big.clone(),
+            profile: "claude".into(),
+            state: protocol::AgentState::NeedsInput,
+            since_ms: 0,
+            started_ms: 0,
+            detail: Some(big.clone()),
+            cwd: String::new(),
+            project: big.clone(),
+            worktree: None,
+            branch: Some(big),
+            turns: 0,
+            work_ms: 0,
+            transcripts: vec!["x".into(); 1000],
+        }];
+        clip_agents(&mut list);
+        let a = &list[0];
+        assert!([&a.session, a.detail.as_ref().unwrap(), &a.project, a.branch.as_ref().unwrap()].iter().all(|s| s.chars().count() == MAX_TEXT + 1));
+        assert_eq!(a.profile, "claude");
+        assert!(a.transcripts.is_empty());
     }
 
     #[test]

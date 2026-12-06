@@ -70,7 +70,9 @@ pub async fn open(remote: &Remote, cols: u16, rows: u16, updates: mpsc::Unbounde
                         let _ = replies.send(Msg::Input(answer));
                     }
                     let mut alive = updates.send(Update::Screen { pane: SHELL_PANE, rows }).is_ok();
-                    for event in events {
+                    for mut event in events {
+                        // Sin daemon de por medio, el mismo recorte que en ese camino.
+                        crate::daemon::clip_event(&mut event);
                         alive &= updates.send(Update::Event { pane: SHELL_PANE, event }).is_ok();
                     }
                     if !alive {

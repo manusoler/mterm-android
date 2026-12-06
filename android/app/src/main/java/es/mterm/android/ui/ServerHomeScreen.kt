@@ -27,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
@@ -286,7 +287,7 @@ private fun ReadyContent(
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("${a.profile} · ${a.projectName}", style = MaterialTheme.typography.titleMedium)
-                            Text(a.detail ?: a.label, color = agentColor(a.state))
+                            Text(a.detail ?: a.label, color = agentColor(a.state), maxLines = 3, overflow = TextOverflow.Ellipsis)
                             SupportingText("sesión ${a.session}${a.branch?.let { " · $it" } ?: ""}")
                         }
                     }

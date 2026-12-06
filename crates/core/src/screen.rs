@@ -207,7 +207,8 @@ impl Snapshot {
         let cur = t.cursor();
         let visible = t.modes().contains(Modes::CURSOR_VISIBLE) && offset == 0;
         s.cursor = visible.then_some((cur.row as u16, cur.col as u16));
-        s.title = Some(t.title().to_string()).filter(|t| !t.is_empty());
+        // Recortado: el título lo pone el servidor sin tope y la foto se hace en cada fotograma.
+        s.title = Some(crate::daemon::clip(t.title())).filter(|t| !t.is_empty());
         s.flags = flags_of(t.modes(), t.is_alt_screen(), t.mouse_mode());
         s.scroll_offset = offset as u32;
         s.scrollback_len = sb.len() as u32;
