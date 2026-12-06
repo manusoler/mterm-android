@@ -2,9 +2,10 @@ package es.mterm.android.ui
 
 import android.os.Build
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.Surface
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.platform.LocalConfiguration
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -182,7 +183,7 @@ fun TextPrompt(
     LaunchedEffect(Unit) { focus.requestFocus() }
     // Con poco alto (móvil en horizontal) el teclado deja sitio para una fila, no para un
     // diálogo con título: campo y botones en la misma fila, con el título como etiqueta.
-    val compact = LocalConfiguration.current.screenHeightDp < 480
+    val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
     val field = @Composable { modifier: Modifier ->
         OutlinedTextField(
             value = text,
