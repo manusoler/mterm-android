@@ -700,7 +700,11 @@ private fun Palette(shell: Boolean, waiting: Int, onPick: (PaletteEntry) -> Unit
                         // Ir al agente que espera, solo si hay alguno (y cuántos).
                         val attention = e.command == "agent.attention"
                         val enabled = !attention || waiting > 0
-                        val label = if (attention && waiting > 0) "${e.label} ($waiting)" else e.label
+                        val label = when {
+                            !attention -> e.label
+                            waiting > 0 -> "${e.label} ($waiting)"
+                            else -> "Ningún agente te necesita ahora"
+                        }
                         TextButton(onClick = { onPick(e) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                             Text(label, modifier = Modifier.fillMaxWidth(), color = if (e.confirm != null) MtermColors.red else Color.Unspecified)
                         }
