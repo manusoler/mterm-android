@@ -1,5 +1,6 @@
 package es.mterm.android.ui
 
+import android.os.Bundle
 import android.widget.OverScroller
 import android.annotation.SuppressLint
 import android.content.Context
@@ -259,6 +260,33 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         info.className = EditText::class.java.name
         info.hintText = "Terminal"
         info.text = snapshot?.let(::visibleText).orEmpty()
+        // Lo que con el dedo son gestos (tocar → teclado, mantener → menú Texto, arrastrar →
+        // historial), para TalkBack como acciones: doble toque, doble toque mantenido y
+        // desplazamiento.
+        info.isClickable = true
+        info.isLongClickable = true
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "abrir el teclado"))
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "seleccionar y copiar"))
+        val s = snapshot
+        if (s != null && !s.altScreen) {
+            info.isScrollable = true
+            if (s.scrollOffset < s.scrollbackLen) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+            if (s.scrollOffset > 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (previewDescription == null) {
+            // Una pantalla menos una línea, para no perder el hilo entre página y página.
+            val page = max(1, (height / cellH).toInt() - 1)
+            when (action) {
+                AccessibilityNodeInfo.ACTION_CLICK -> { showKeyboard(); return true }
+                AccessibilityNodeInfo.ACTION_LONG_CLICK -> { callbacks.onLongPress(); return true }
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> { callbacks.onScrollLines(page); return true }
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> { callbacks.onScrollLines(-page); return true }
+            }
+        }
+        return super.performAccessibilityAction(action, arguments)
     }
 
     // ───────────────────────────── Gestos ─────────────────────────────
