@@ -95,7 +95,12 @@ fun KeyScreen(nav: Nav) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Con restricciones")
-                    SupportingText("Sin túneles ni reenvío de agente: si te roban el móvil, la clave no sirve de puente.")
+                    // Lo que hace de verdad: «restrict,pty» quita túneles y reenvíos, pero el
+                    // shell sigue siendo completo. Prometer más daría una confianza que no toca.
+                    SupportingText(
+                        "Sin reenvío de puertos ni de agente: dificulta usar la clave como túnel, pero da shell completo. " +
+                            "Si pierdes el móvil, quita su línea de ~/.ssh/authorized_keys en cada servidor.",
+                    )
                 }
                 Spacer(Modifier.width(16.dp))
                 Switch(restricted, onCheckedChange = null)
