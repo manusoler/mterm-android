@@ -114,10 +114,15 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_SERVER)
             return
         }
-        val session = intent.getStringExtra(EXTRA_SESSION) ?: return
+        val session = intent.getStringExtra(EXTRA_SESSION)
         val pane = intent.getIntExtra(EXTRA_PANE, 0).takeIf { it > 0 }
         intent.removeExtra(EXTRA_SERVER)
         val server = MtermApp.instance.servers.get(serverId) ?: return
+        // Sin sesión (aviso de vigilancia parada): a la ficha del servidor, que es donde se arregla.
+        if (session == null) {
+            if ((nav.top as? Screen.ServerHome)?.id != serverId) nav.push(Screen.ServerHome(serverId))
+            return
+        }
         // Ya abierta (a la vista o debajo): subirla en vez de abrir otra conexión.
         val open = nav.raiseTerminal(serverId, Target.Mterm(session))
         if (open != null) {

@@ -143,10 +143,7 @@ class AgentWatchService : Service() {
                         // Esto no se arregla solo: decirlo (una vez) en vez de dejar de avisar en
                         // silencio, y volver a probar en cuanto la app se conecte a ese servidor
                         // (huella aceptada, clave instalada) o, si no, de tarde en tarde.
-                        if (!problem) {
-                            problem = true
-                            notifyProblem(server, e.kind)
-                        }
+                        if (!problem) problem = notifyProblem(server, e.kind)
                         withTimeoutOrNull(5 * 60_000L) { app.connections.opened.first { it == server.id } }
                     } else {
                         // Sin red o servidor caído: conexión nueva tras una espera creciente.
@@ -165,27 +162,34 @@ class AgentWatchService : Service() {
     private fun problemTag(server: Server) = "problem-" + tag(server.id)
 
     /** No se puede vigilar [server] hasta que el usuario haga algo (huella, clave). */
-    private fun notifyProblem(server: Server, kind: String) {
+    /** `false` si no se avisa (la app está a la vista: el usuario ya lo ve allí). */
+    private fun notifyProblem(server: Server, kind: String): Boolean {
+        if (Foreground.value) return false
         val text = when (kind) {
             "hostkey-changed" -> "Su huella ha cambiado. Ábrelo en la app para revisarla antes de fiarte."
             "hostkey-unknown" -> "Su huella aún no está confirmada. Ábrelo en la app para aceptarla."
             else -> "Rechaza la clave del móvil. Ábrelo en la app para instalarla."
         }
-        val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
+        // Abre la ficha de ese servidor, donde se arregla (huella, clave).
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_SERVER, server.id)
+            .putExtra(MainActivity.EXTRA_TOKEN, MainActivity.openToken(this))
+        // Canal propio y sin prisa: es un problema de configuración, no un agente esperando.
+        val n = NotificationCompat.Builder(this, CHANNEL_PROBLEMS)
             .setSmallIcon(R.drawable.ic_stat_mterm)
             .setContentTitle("No se vigilan los agentes de ${server.label}")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
-            .setGroup(GROUP_ALERTS)
+            .setContentIntent(PendingIntent.getActivity(this, problemTag(server).hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .setAllowSystemGeneratedContextualActions(false)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .build()
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-        runCatching { NotificationManagerCompat.from(this).notify(problemTag(server), PROBLEM_ID, n) }
+        ) return false
+        return runCatching { NotificationManagerCompat.from(this).notify(problemTag(server), PROBLEM_ID, n) }.isSuccess
     }
 
     private fun check(server: Server, agents: List<Agent>) {
@@ -278,6 +282,7 @@ class AgentWatchService : Service() {
     companion object {
         private const val CHANNEL_ALERTS = "agents"
         private const val CHANNEL_SERVICE = "watch"
+        private const val CHANNEL_PROBLEMS = "watch-problems"
         private const val GROUP_ALERTS = "es.mterm.android.agents"
         private const val GROUP_SERVICE = "es.mterm.android.watch"
         private const val ONGOING_ID = 1
@@ -305,6 +310,7 @@ class AgentWatchService : Service() {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERTS, "Agentes que te necesitan", NotificationManager.IMPORTANCE_HIGH))
             nm.createNotificationChannel(NotificationChannel(CHANNEL_SERVICE, "Vigilancia de agentes", NotificationManager.IMPORTANCE_MIN))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_PROBLEMS, "Vigilancia parada", NotificationManager.IMPORTANCE_DEFAULT))
         }
     }
 }
