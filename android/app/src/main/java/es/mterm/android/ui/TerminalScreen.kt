@@ -24,6 +24,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -312,6 +314,10 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         // Con poco alto (en horizontal con el teclado abierto) no caben la barra, las pestañas
         // y la fila de teclas extra: se deja solo esta para que quede sitio a la terminal.
         val compact = maxHeight < 300.dp
+        // Escribiendo con poco alto (vertical en un móvil pequeño): fuera la fila de pestañas, que
+        // eran dos o tres filas de terminal. Vuelve al cerrar el teclado; mientras, «⋮» las cambia.
+        val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val tight = imeOpen && maxHeight < 420.dp
         // En modo compacto la barra de estado se oculta (vuelve deslizando desde arriba): en
         // horizontal con el teclado, sus 24 dp eran fila y media de terminal.
         LaunchedEffect(compact) {
@@ -442,7 +448,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.MoreVert, "Comandos") }
                 }
                 // Con la sesión terminada, pestañas y teclas ya no pueden hacer nada: fuera.
-                if (!ended) tabsLayout?.let { TabRow(it) }
+                if (!ended && !tight) tabsLayout?.let { TabRow(it) }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
