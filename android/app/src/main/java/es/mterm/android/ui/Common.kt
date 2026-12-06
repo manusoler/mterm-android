@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.platform.LocalContext
@@ -74,6 +75,9 @@ val FlushStart = PaddingValues(start = 0.dp, top = 8.dp, end = 12.dp, bottom = 8
 
 /** Margen lateral de todas las pantallas. */
 val ScreenMargin = 16.dp
+
+/** Texto técnico (órdenes, huellas, detalles de un error): monoespaciado y un punto menor que el cuerpo. */
+val CodeText = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
 
 /** Relleno y separación de las tarjetas de lista (servidores, sesiones, agentes): el mismo ritmo en todas. */
 val CardPadding = 16.dp
@@ -117,7 +121,7 @@ fun HostKeyDialog(host: String, fingerprint: String, onAccept: () -> Unit, onCan
                 Spacer(Modifier.height(12.dp))
                 Text("En el servidor:")
                 SelectionContainer {
-                    Text("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", style = CodeText)
                 }
             }
         },

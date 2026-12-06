@@ -298,7 +298,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                         )
                     }
                     if (!singlePane && l.panes.size > 1) {
-                        item { Text("panes:", color = MtermColors.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp)) }
+                        item { Text("panes:", color = MtermColors.muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp, end = 4.dp)) }
                         itemsIndexed(l.panes.sortedWith(compareBy({ it.y }, { it.x }))) { i, p ->
                             Chip("${i + 1}", selected = p.pane == l.focus, role = Role.Tab, onClick = { session.command("pane.focus_id ${p.pane}") })
                         }
@@ -349,7 +349,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
                     Column(Modifier.weight(1f)) {
                         Text("$name · ${session.server.label}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        title?.let { Text(it, color = MtermColors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        title?.let { Text(it, color = MtermColors.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                     if (waiting > 0) {
                         TextButton(
@@ -369,7 +369,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     Text(
                         "↓ Abajo ($scrolledBack ${if (scrolledBack == 1) "línea" else "líneas"})",
                         color = MtermColors.bg,
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(MtermColors.accent)
@@ -494,10 +494,10 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
             .padding(horizontal = 12.dp, vertical = if (compact) 0.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, color = color, modifier = Modifier.weight(1f), fontSize = 13.sp, maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+        Text(text, color = color, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
         action?.let { (label, f) ->
             // Con poco alto, un botón más bajo que el mínimo de Material (sigue siendo ancho).
-            if (compact) Text(label, color = MtermColors.accent, fontSize = 13.sp, modifier = Modifier.clickable(onClick = f).padding(horizontal = 12.dp, vertical = 6.dp))
+            if (compact) Text(label, color = MtermColors.accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(onClick = f).padding(horizontal = 12.dp, vertical = 6.dp))
             else TextButton(onClick = f) { Text(label) }
         }
     }
@@ -561,7 +561,7 @@ private fun Chip(
                     append(text)
                 }
             }
-            Text(label, fontSize = 13.sp, color = textColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, style = MaterialTheme.typography.labelLarge, color = textColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
     }

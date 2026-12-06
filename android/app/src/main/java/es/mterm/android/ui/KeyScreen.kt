@@ -81,7 +81,7 @@ fun KeyScreen(nav: Nav) {
             Spacer(Modifier.height(12.dp))
             Card(Modifier.fillMaxWidth(), colors = mtermCardColors()) {
                 SelectionContainer {
-                    Text(line ?: "…", fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(12.dp))
+                    Text(line ?: "…", style = CodeText, modifier = Modifier.padding(12.dp))
                 }
             }
             Row(
@@ -205,7 +205,7 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
                 )
                 OutlinedTextField(
                     pem, { pem = it }, label = { Text("Clave privada (formato OpenSSH)") },
-                    placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----", fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp) },
+                    placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----", style = CodeText) },
                     minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth(),
                     // Sin autocorrección ni sugerencias: que el teclado no corrija la clave ni
                     // aprenda trozos de ella.
