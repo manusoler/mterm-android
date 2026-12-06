@@ -36,6 +36,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -231,6 +233,9 @@ class AgentWatchService : Service() {
                 last.remove(it)
                 NotificationManagerCompat.from(this).cancel(tag(it), ALERT_ID)
             }
+            // Lo que se sabe ahora de ese servidor, para la lista (tras cada consulta pasa por aquí).
+            val n = last.count { (k, v) -> k.startsWith("$serverId/") && v == "needs-input" }
+            waiting.update { if (n > 0) it + (serverId to n) else it - serverId }
         }
     }
 
@@ -299,11 +304,15 @@ class AgentWatchService : Service() {
         .build()
 
     override fun onDestroy() {
+        waiting.value = emptyMap()
         scope.cancel()
         super.onDestroy()
     }
 
     companion object {
+        /** Agentes que esperan al usuario, por servidor vigilado (id → cuántos). */
+        val waiting = MutableStateFlow<Map<String, Int>>(emptyMap())
+
         private const val CHANNEL_ALERTS = "agents"
         private const val CHANNEL_SERVICE = "watch"
         private const val CHANNEL_PROBLEMS = "watch-problems"

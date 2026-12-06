@@ -591,7 +591,7 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
     }
 }
 
-private fun needYou(n: Int) = if (n == 1) "1 agente te necesita" else "$n agentes te necesitan"
+internal fun needYou(n: Int) = if (n == 1) "1 agente te necesita" else "$n agentes te necesitan"
 
 @Composable
 private fun Chip(

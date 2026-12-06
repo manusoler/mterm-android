@@ -29,6 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import es.mterm.android.service.AgentWatchService
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +43,7 @@ import es.mterm.android.MtermApp
 @Composable
 fun ServersScreen(nav: Nav) {
     val servers by MtermApp.instance.servers.servers.collectAsState()
+    val waiting by AgentWatchService.waiting.collectAsState()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -76,7 +80,13 @@ fun ServersScreen(nav: Nav) {
                                 Text(s.label, style = MaterialTheme.typography.titleMedium)
                                 Text(s.address, fontFamily = FontFamily.Monospace, color = MtermColors.muted, style = MaterialTheme.typography.bodyMedium)
                             }
-                            if (s.notify) {
+                            // Lo que sabe el servicio de avisos: solo de los servidores vigilados.
+                            val n = waiting[s.id] ?: 0
+                            if (s.notify && n > 0) {
+                                Text("⚠ $n", color = MtermColors.yellow, style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.semantics { contentDescription = needYou(n) })
+                                Spacer(Modifier.width(8.dp))
+                            } else if (s.notify) {
                                 Icon(Icons.Default.Notifications, "Avisos activados", tint = MtermColors.muted)
                                 Spacer(Modifier.width(8.dp))
                             }
