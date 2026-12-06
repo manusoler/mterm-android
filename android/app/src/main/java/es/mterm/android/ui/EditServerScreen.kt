@@ -26,10 +26,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +90,9 @@ fun EditServerScreen(nav: Nav, id: String?) {
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Seguir editando") } },
         )
     }
+    // Al crear, el cursor en lo primero obligatorio (el nombre es opcional) y el teclado abierto.
+    val hostFocus = remember { FocusRequester() }
+    if (existing == null) LaunchedEffect(Unit) { hostFocus.requestFocus() }
     val missing = listOfNotNull("el host".takeIf { host.isBlank() }, "un host válido".takeIf { hostBad }, "el usuario".takeIf { user.isBlank() }, "un puerto válido".takeIf { portBad })
 
     Scaffold(topBar = { BackBar(if (existing == null) "Nuevo servidor" else "Editar servidor", nav, onBack = { if (dirty) confirmDiscard = true else nav.pop() }) }) { pad ->
@@ -103,7 +109,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
                 // (letra a letra, «host:» aún no lleva el puerto).
                 { if (it.length - host.length > 1) splitHost(it) else host = it.trim() },
                 label = { Text("Host o IP") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) splitHost(host) },
+                modifier = Modifier.fillMaxWidth().focusRequester(hostFocus).onFocusChanged { if (!it.isFocused) splitHost(host) },
                 isError = hostBad,
                 supportingText = if (hostBad) ({ Text("Solo el nombre o la IP, sin espacios ni rutas") }) else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Next),
