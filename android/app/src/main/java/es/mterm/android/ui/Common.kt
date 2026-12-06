@@ -2,6 +2,9 @@ package es.mterm.android.ui
 
 import android.os.Build
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.Surface
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.platform.LocalConfiguration
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -13,6 +16,9 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardActions
@@ -174,38 +180,64 @@ fun TextPrompt(
     val focus = remember { FocusRequester() }
     // El campo llega enfocado y con el teclado abierto, e Intro acepta: es lo único que hay que hacer.
     LaunchedEffect(Unit) { focus.requestFocus() }
+    // Con poco alto (móvil en horizontal) el teclado deja sitio para una fila, no para un
+    // diálogo con título: campo y botones en la misma fila, con el título como etiqueta.
+    val compact = LocalConfiguration.current.screenHeightDp < 480
+    val field = @Composable { modifier: Modifier ->
+        OutlinedTextField(
+            value = text,
+            // Partida solo a la vista: lo que se manda es una línea (un Intro de un teclado
+            // físico no la corta).
+            onValueChange = { text = if (wrap) it.copy(text = it.text.replace('\n', ' ')) else it },
+            label = { Text(if (compact) title else label) },
+            singleLine = !wrap || compact,
+            maxLines = if (wrap && !compact) 5 else 1,
+            visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            // Lo que se pide son nombres y órdenes (sesión, perfil y opciones del agente,
+            // búsqueda): el teclado no debe corregirlos ni ponerles mayúscula.
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+                autoCorrectEnabled = false,
+                capitalization = KeyboardCapitalization.None,
+                imeAction = if (password) ImeAction.Go else ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onAny = { if (text.text.isNotBlank()) onDone(text.text) }),
+            modifier = modifier.focusRequester(focus),
+        )
+    }
+    val confirmButton = @Composable { TextButton(onClick = { onDone(text.text) }, enabled = text.text.isNotBlank()) { Text(confirm) } }
+    val cancelButton = @Composable { TextButton(onClick = onCancel) { Text("Cancelar") } }
+    // El diálogo sabe dónde está el teclado (decorFitsSystemWindows = false + imePadding) y se
+    // coloca encima de él.
+    // Con algo escrito, un toque fuera sin querer no lo tira (Atrás y Cancelar, sí).
+    val properties = DialogProperties(dismissOnClickOutside = text.text == initial, decorFitsSystemWindows = false)
+    if (compact) {
+        // Ancho propio: el de la plataforma deja el campo tan estrecho que la etiqueta se parte.
+        Dialog(onDismissRequest = onCancel, properties = DialogProperties(dismissOnClickOutside = text.text == initial, decorFitsSystemWindows = false, usePlatformDefaultWidth = false)) {
+            Surface(Modifier.imePadding().fillMaxWidth(0.85f).widthIn(max = 720.dp), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    field(Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    cancelButton()
+                    confirmButton()
+                }
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onCancel,
-        // Con algo escrito, un toque fuera sin querer no lo tira (Atrás y Cancelar, sí).
-        properties = DialogProperties(dismissOnClickOutside = text.text == initial),
+        properties = properties,
+        modifier = Modifier.imePadding(),
         title = { Text(title) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 help?.let { Text(it); Spacer(Modifier.height(8.dp)) }
-                OutlinedTextField(
-                    value = text,
-                    // Partida solo a la vista: lo que se manda es una línea (un Intro de un teclado
-                    // físico no la corta).
-                    onValueChange = { text = if (wrap) it.copy(text = it.text.replace('\n', ' ')) else it },
-                    label = { Text(label) },
-                    singleLine = !wrap,
-                    maxLines = if (wrap) 5 else 1,
-                    visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-                    // Lo que se pide son nombres y órdenes (sesión, perfil y opciones del agente,
-                    // búsqueda): el teclado no debe corregirlos ni ponerles mayúscula.
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
-                        autoCorrectEnabled = false,
-                        capitalization = KeyboardCapitalization.None,
-                        imeAction = if (password) ImeAction.Go else ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onAny = { if (text.text.isNotBlank()) onDone(text.text) }),
-                    modifier = Modifier.focusRequester(focus),
-                )
+                field(Modifier)
             }
         },
-        confirmButton = { TextButton(onClick = { onDone(text.text) }, enabled = text.text.isNotBlank()) { Text(confirm) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
+        confirmButton = confirmButton,
+        dismissButton = cancelButton,
     )
 }
 
