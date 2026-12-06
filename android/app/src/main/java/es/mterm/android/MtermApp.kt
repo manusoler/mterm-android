@@ -1,6 +1,8 @@
 package es.mterm.android
 
 import android.app.Application
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -37,13 +39,26 @@ class MtermApp : Application() {
         // Primer/segundo plano: las sesiones abiertas se lo dicen al daemon y
         // al volver se reconecta enseguida lo que se haya caído.
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) = Foreground.set(true)
-            override fun onStop(owner: LifecycleOwner) = Foreground.set(false)
+            override fun onStart(owner: LifecycleOwner) {
+                main.removeCallbacks(trim)
+                Foreground.set(true)
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                Foreground.set(false)
+                main.postDelayed(trim, TRIM_DELAY_MS)
+            }
         })
         AgentWatchService.sync(this)
     }
 
+    private val main = Handler(Looper.getMainLooper())
+    // Un rato después de salir, no al instante: volver enseguida no tiene que reconectar.
+    private val trim = Runnable { if (!Foreground.value) connections.trimIdle() }
+
     companion object {
+        private const val TRIM_DELAY_MS = 60_000L
+
         lateinit var instance: MtermApp
             private set
     }

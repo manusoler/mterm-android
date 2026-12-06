@@ -25,6 +25,22 @@ import java.util.concurrent.ConcurrentHashMap
 class Connections(private val key: DeviceKey, private val knownHosts: KnownHosts) {
     private val open = ConcurrentHashMap<String, Remote>()
     private val locks = ConcurrentHashMap<String, Mutex>()
+    /** Cuántas cosas que duran (terminales, vigilante de avisos) usan cada servidor. */
+    private val holds = ConcurrentHashMap<String, Int>()
+
+    /** [serverId] lo usa algo que dura más que una pantalla: [trimIdle] no lo cierra. */
+    fun hold(serverId: String) { holds.merge(serverId, 1, Int::plus) }
+
+    fun release(serverId: String) { holds.computeIfPresent(serverId) { _, n -> if (n > 1) n - 1 else null } }
+
+    /**
+     * Cierra las conexiones que nadie retiene (las de mirar un servidor de pasada): con la
+     * app en segundo plano mantenerlas solo gasta radio con el keepalive. La próxima
+     * pantalla que las necesite las reabre.
+     */
+    fun trimIdle() {
+        open.keys.filter { (holds[it] ?: 0) == 0 }.forEach(::drop)
+    }
 
     /**
      * Id del servidor de cada conexión que se abre bien (también con contraseña): el servicio

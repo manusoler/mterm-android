@@ -94,6 +94,7 @@ class AgentWatchService : Service() {
         val app = MtermApp.instance
         var failures = 0
         var problem = false
+        app.connections.hold(server.id)
         try {
             while (currentCoroutineContext().isActive) {
                 try {
@@ -138,6 +139,7 @@ class AgentWatchService : Service() {
                 }
             }
         } finally {
+            app.connections.release(server.id)
             // Servidor quitado o sin avisos: su problema ya no viene a cuento.
             if (problem) NotificationManagerCompat.from(this).cancel(problemTag(server), PROBLEM_ID)
         }

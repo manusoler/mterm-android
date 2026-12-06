@@ -108,8 +108,11 @@ class TerminalSession(
 
     val isShell: Boolean get() = target is Target.Shell
 
+    private var held = false
+
     fun start() {
         if (job?.isActive == true) return
+        if (!held) { held = true; connections.hold(server.id) }
         _status.value = Status.Connecting
         job = scope.launch { run() }
         Foreground.listen(onForeground)
@@ -194,6 +197,7 @@ class TerminalSession(
     fun close() {
         if (closed) return
         closed = true
+        if (held) { held = false; connections.release(server.id) }
         Foreground.unlisten(onForeground)
         kick.trySend(Unit)
         val c = conn
