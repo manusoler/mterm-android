@@ -31,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.LinearProgressIndicator
@@ -314,13 +315,16 @@ private fun ReadyContent(
             items(s.agents.distinctBy { "a${it.session}/${it.pane}" }, key = { "a${it.session}/${it.pane}" }) { a ->
                 Card(Modifier.fillMaxWidth().padding(vertical = CardGap).clickable { onAgent(a) }, colors = mtermCardColors()) {
                     Row(Modifier.padding(CardPadding), verticalAlignment = Alignment.CenterVertically) {
-                        Text(a.icon, color = agentColor(a.state), style = MaterialTheme.typography.titleLarge)
+                        // El glifo es adorno: el estado va también en palabras, que es lo que lee TalkBack.
+                        Text(a.icon, color = agentColor(a.state), style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {})
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("${a.profile} · ${a.projectName}", style = MaterialTheme.typography.titleMedium)
                             Text(a.detail ?: a.label, color = agentColor(a.state), maxLines = 3, overflow = TextOverflow.Ellipsis)
                             // Cuánto lleva así: para ver qué agente lleva más rato esperando.
-                            SupportingText("sesión ${a.session}${a.branch?.let { " · $it" } ?: ""}${ago(a.sinceMs)?.let { " · $it" } ?: ""}")
+                            // Con detalle, el estado («te necesita») se dice aquí; sin él, ya es la línea de arriba.
+                            val state = if (a.detail != null) "${a.label} · " else ""
+                            SupportingText("${state}sesión ${a.session}${a.branch?.let { " · $it" } ?: ""}${ago(a.sinceMs)?.let { " · $it" } ?: ""}")
                         }
                     }
                 }
