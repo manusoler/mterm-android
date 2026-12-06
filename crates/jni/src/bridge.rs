@@ -72,7 +72,9 @@ pub fn install_command(line: &str) -> String {
 // ───────────────────────────── Servidores ─────────────────────────────
 
 /// Una conexión SSH y, cuando se han preguntado, las capacidades de su daemon.
-pub struct RemoteH(pub Remote, OnceLock<Vec<String>>, OnceLock<String>);
+/// Conexión con un servidor, con sus capacidades (una consulta por conexión, compartida por
+/// quien la pida a la vez) y la versión de mterm, una vez sabidas.
+pub struct RemoteH(pub Remote, tokio::sync::OnceCell<Vec<String>>, OnceLock<String>);
 
 pub struct ConnectArgs<'a> {
     pub host: &'a str,
@@ -92,7 +94,7 @@ pub fn connect(a: ConnectArgs) -> Res<RemoteH> {
     };
     let server = Server { host: a.host.trim().to_string(), port: a.port, user: a.user.trim().to_string() };
     let policy = HostKeyPolicy { known_hosts: a.known_hosts.into(), accept: a.accept.map(str::to_string) };
-    rt().block_on(Remote::connect(&server, auth, policy)).map(|r| RemoteH(r, OnceLock::new(), OnceLock::new())).map_err(|e| match e {
+    rt().block_on(Remote::connect(&server, auth, policy)).map(|r| RemoteH(r, tokio::sync::OnceCell::new(), OnceLock::new())).map_err(|e| match e {
         ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint }) => Failure { kind: "hostkey-unknown", detail: fingerprint },
         ConnectError::HostKey(HostKeyProblem::Changed { fingerprint }) => Failure { kind: "hostkey-changed", detail: fingerprint },
         ConnectError::AuthRejected => Failure { kind: "auth", detail: "el servidor rechazó la autenticación".into() },
@@ -147,21 +149,23 @@ impl RemoteH {
     /// Capacidades del daemon (`single-pane`, `watch-agents`…), preguntadas una
     /// vez por conexión. Vacío con un daemon anterior a ellas.
     pub fn features(&self) -> Res<Vec<String>> {
-        if let Some(f) = self.1.get() {
-            return Ok(f.clone());
-        }
-        let f = rt().block_on(async { daemon::features(self.0.proxy().await?).await })?;
-        Ok(self.1.get_or_init(|| f).clone())
+        Ok(rt().block_on(self.features_async())?)
     }
 
-    fn has(&self, feature: &str) -> Res<bool> {
-        Ok(self.features()?.iter().any(|f| f == feature))
+    /// Si dos las piden a la vez (la terminal y el vigilante tras reconectar), va una sola
+    /// consulta y la otra espera su respuesta.
+    async fn features_async(&self) -> anyhow::Result<Vec<String>> {
+        self.1.get_or_try_init(|| async { daemon::features(self.0.proxy().await?).await }).await.cloned()
+    }
+
+    async fn has(&self, feature: &str) -> anyhow::Result<bool> {
+        Ok(self.features_async().await?.iter().any(|f| f == feature))
     }
 
     /// Agentes en directo. Error `unsupported` si el daemon no sabe: entonces
     /// toca preguntar con `list_agents` de vez en cuando.
     pub fn watch_agents(&self) -> Res<WatchH> {
-        if !self.has(protocol::FEATURE_WATCH_AGENTS)? {
+        if !rt().block_on(self.has(protocol::FEATURE_WATCH_AGENTS))? {
             return Err(Failure { kind: "unsupported", detail: "el daemon no avisa de los cambios en los agentes".into() });
         }
         let (tx, rx) = mpsc::unbounded_channel();
@@ -172,9 +176,13 @@ impl RemoteH {
 
     pub fn attach(&self, session: &str, cols: u16, rows: u16) -> Res<ConnH> {
         let (tx, rx) = mpsc::unbounded_channel();
-        // En un móvil no caben splits: un pane por pestaña, si el daemon sabe.
-        let single = self.has(protocol::FEATURE_SINGLE_PANE)?;
-        let a = rt().block_on(async { daemon::attach(self.0.proxy().await?, session, cols, rows, single, tx).await })?;
+        let a = rt().block_on(async {
+            // En un móvil no caben splits: un pane por pestaña, si el daemon sabe. Se pregunta
+            // a la vez que se abre el canal del attach (el modo se pide tras el Welcome): en
+            // serie eran unas tres idas y vueltas más en cada reconexión.
+            let (single, stream) = tokio::join!(self.has(protocol::FEATURE_SINGLE_PANE), self.0.proxy());
+            daemon::attach(stream?, session, cols, rows, single?, tx).await
+        })?;
         Ok(ConnH::new(Kind::Mterm(a), rx))
     }
 
