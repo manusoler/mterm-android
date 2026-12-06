@@ -169,25 +169,25 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                 }, onCancel = { nav.pop() })
                 is HomeState.ChangedHost -> HostKeyChangedDialog(server.host, s.fingerprint) { nav.pop() }
                 HomeState.AuthRejected -> Centered {
-                    Text("El servidor no acepta la clave del móvil", style = MaterialTheme.typography.headlineSmall)
+                    Text("El servidor no acepta la clave del móvil", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
-                    Text("Añade la clave pública del móvil a ~/.ssh/authorized_keys de ${server.user} en ${server.host}.", style = MaterialTheme.typography.bodyMedium)
+                    Text("Añade la clave pública del móvil a ~/.ssh/authorized_keys de ${server.user} en ${server.host}.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { nav.push(Screen.Key) }) { Text("Ver la clave del móvil") }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { askPassword = true }) { Text("Instalarla con la contraseña") }
                 }
                 is HomeState.Error -> Centered {
-                    Text("No se pudo conectar", style = MaterialTheme.typography.headlineSmall)
+                    Text("No se pudo conectar", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     val friendly = friendlyError(s.message)
                     if (friendly != null) {
-                        Text(friendly.replaceFirstChar { it.uppercase() } + ".", style = MaterialTheme.typography.bodyMedium)
+                        Text(friendly.replaceFirstChar { it.uppercase() } + ".", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                         Spacer(Modifier.height(8.dp))
                     }
                     // El detalle técnico, por si hace falta buscarlo (si no dice lo mismo que la frase).
                     if (friendly == null || !s.message.contains(friendly.removePrefix("el servidor "), ignoreCase = true)) {
-                        Text(s.message, style = CodeText, color = MtermColors.muted)
+                        Text(s.message, style = CodeText, textAlign = TextAlign.Center, color = MtermColors.muted)
                     }
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { reload++ }) { Text("Reintentar") }
@@ -243,7 +243,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = ScreenMargin, vertical = 24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        // Los textos de varias líneas, centrados como el resto.
+        // Los textos de varias líneas, centrados como el resto. Ojo: un Text con `style`
+        // propio no hereda este centrado y tiene que pedirlo él (textAlign).
         ProvideTextStyle(LocalTextStyle.current.copy(textAlign = TextAlign.Center)) { content() }
     }
 }
