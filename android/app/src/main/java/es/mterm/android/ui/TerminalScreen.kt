@@ -1,5 +1,7 @@
 package es.mterm.android.ui
 
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -707,8 +709,17 @@ private fun Palette(shell: Boolean, waiting: Int, onPick: (PaletteEntry) -> Unit
                             waiting > 0 -> "${e.label} ($waiting)"
                             else -> "Ningún agente te necesita ahora"
                         }
-                        TextButton(onClick = { onPick(e) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                            Text(label, modifier = Modifier.fillMaxWidth(), color = if (e.confirm != null) MtermColors.red else Color.Unspecified)
+                        if (enabled) {
+                            TextButton(onClick = { onPick(e) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(label, modifier = Modifier.fillMaxWidth(), color = if (e.confirm != null) MtermColors.red else Color.Unspecified)
+                            }
+                        } else {
+                            // Es información, no un botón apagado: en gris legible (4,6:1), no en
+                            // el de «desactivado» (2,8:1), y alineado con el texto de los botones.
+                            Text(
+                                label, color = MtermColors.muted, style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(ButtonDefaults.TextButtonContentPadding).wrapContentHeight(Alignment.CenterVertically),
+                            )
                         }
                     }
                 }
