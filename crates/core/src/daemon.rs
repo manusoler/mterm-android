@@ -9,7 +9,7 @@
 use crate::Update;
 use anyhow::{Result, bail};
 use protocol::replica::Replica;
-use protocol::{AgentInfo, ClientMsg, Command, Layout, PaneId, ServerMsg, SessionInfo, PROTOCOL_VERSION};
+use protocol::{AgentInfo, ClientMsg, Command, Layout, PaneId, ServerMsg, SessionInfo, TermEvent, PROTOCOL_VERSION};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
@@ -99,9 +99,16 @@ async fn read_msg<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Option<Ser
 const MAX_TEXT: usize = 300;
 
 fn clip(s: &str) -> String {
-    match s.char_indices().nth(MAX_TEXT) {
-        Some((i, _)) => format!("{}…", &s[..i]),
-        None => s.to_string(),
+    let mut s = s.to_string();
+    clip_in(&mut s);
+    s
+}
+
+/// [`clip`] sobre el propio `String`, sin copiarlo si ya es corto.
+fn clip_in(s: &mut String) {
+    if let Some((i, _)) = s.char_indices().nth(MAX_TEXT) {
+        s.truncate(i);
+        s.push('…');
     }
 }
 
@@ -332,6 +339,11 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
             for (_, line) in &mut f.lines {
                 line.cells.truncate(cols);
             }
+            // Los títulos los pone cualquier programa (OSC 0/2) y no tienen tope: uno de
+            // megas se pintaría y leería en voz alta entero y viajaría en cada foto.
+            if let Some(t) = &mut f.title {
+                clip_in(t);
+            }
             let pane = f.pane;
             let need = f.cols as usize * f.rows as usize;
             let current = v.panes.get(&pane).map(cells);
@@ -341,7 +353,10 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
             let rows = v.panes.entry(pane).or_default().apply_owned(*f);
             Some(Update::Screen { pane, rows })
         }
-        ServerMsg::Layout(l) => {
+        ServerMsg::Layout(mut l) => {
+            for tab in &mut l.tabs {
+                clip_in(&mut tab.title);
+            }
             // Las réplicas de los panes que salen del layout (otra pestaña, otro pane
             // en modo un pane) se conservan: el daemon recuerda qué estilos le mandó
             // a este cliente y al volver solo manda los nuevos. Sin la réplica, la
@@ -353,7 +368,21 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
             v.agents = a.clone();
             Some(Update::Agents(a))
         }
-        ServerMsg::Event { pane, event } => Some(Update::Event { pane, event }),
+        ServerMsg::Event { pane, mut event } => {
+            // Lo mismo con lo que los programas mandan por OSC (título, notificación, cwd).
+            // El portapapeles tiene su propio tope en la app.
+            match &mut event {
+                TermEvent::Title(t) | TermEvent::Cwd(t) => clip_in(t),
+                TermEvent::Notification { title, body } => {
+                    if let Some(t) = title {
+                        clip_in(t);
+                    }
+                    clip_in(body);
+                }
+                _ => {}
+            }
+            Some(Update::Event { pane, event })
+        }
         ServerMsg::Notice(n) => Some(Update::Notice(clip(&n))),
         ServerMsg::PaneExited { pane, exit_code } => Some(Update::PaneExited { pane, exit_code }),
         ServerMsg::SessionEnded => Some(Update::SessionEnded),
@@ -417,6 +446,26 @@ mod tests {
         assert_eq!(urx.recv().await, Some(Update::SessionEnded));
         assert_eq!(urx.recv().await, Some(Update::Disconnected(None)));
         fake.await.unwrap();
+    }
+
+    /// Títulos y notificaciones los pone cualquier programa del pane (OSC) sin tope.
+    #[test]
+    fn titulos_y_notificaciones_enormes_se_recortan() {
+        let view = Mutex::new(View::default());
+        let big = "t".repeat(1 << 20);
+        let ServerMsg::Frame(mut f) = frame(1, "x") else { unreachable!() };
+        f.title = Some(big.clone());
+        apply(&view, ServerMsg::Frame(f));
+        assert_eq!(view.lock().unwrap().panes[&1].title.as_ref().unwrap().chars().count(), MAX_TEXT + 1);
+        let ev = |event| match apply(&view, ServerMsg::Event { pane: 1, event }) {
+            Some(Update::Event { event, .. }) => event,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(ev(TermEvent::Title(big.clone())), TermEvent::Title(clip(&big)));
+        let TermEvent::Notification { title, body } = ev(TermEvent::Notification { title: Some(big.clone()), body: big.clone() }) else { unreachable!() };
+        assert!(title.unwrap().len() < 400 && body.len() < 400);
+        // Lo corto pasa tal cual.
+        assert_eq!(ev(TermEvent::Title("vim".into())), TermEvent::Title("vim".into()));
     }
 
     #[test]
