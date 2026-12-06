@@ -94,6 +94,37 @@ async fn read_msg<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Option<Ser
     protocol::decode(&body).map(Some).map_err(std::io::Error::other)
 }
 
+/// Texto del servidor que acaba en un error o un aviso de la interfaz: como mucho [`MAX_TEXT`]
+/// caracteres.
+const MAX_TEXT: usize = 300;
+
+fn clip(s: &str) -> String {
+    match s.char_indices().nth(MAX_TEXT) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
+}
+
+/// Una respuesta que no toca: se nombra su tipo, sin volcar el contenido (que manda el
+/// servidor y puede ocupar megas).
+fn unexpected(m: &ServerMsg) -> anyhow::Error {
+    let kind = match m {
+        ServerMsg::Welcome { .. } => "Welcome",
+        ServerMsg::Rejected { .. } => "Rejected",
+        ServerMsg::Frame(_) => "Frame",
+        ServerMsg::Event { .. } => "Event",
+        ServerMsg::PaneExited { .. } => "PaneExited",
+        ServerMsg::Layout(_) => "Layout",
+        ServerMsg::Agents(_) => "Agents",
+        ServerMsg::Sessions(_) => "Sessions",
+        ServerMsg::Notice(_) => "Notice",
+        ServerMsg::SessionEnded => "SessionEnded",
+        ServerMsg::Features(_) => "Features",
+        _ => "otro",
+    };
+    anyhow::anyhow!("respuesta inesperada del daemon: {kind}")
+}
+
 async fn handshake<R, W>(reader: &mut R, writer: &mut W, hello: &ClientMsg) -> Result<ServerMsg>
 where
     R: AsyncRead + Unpin,
@@ -112,7 +143,7 @@ where
         bail!("el daemon de mterm no contestó en {} s", ANSWER_TIMEOUT.as_secs());
     };
     match answer {
-        Ok(Some(ServerMsg::Rejected { reason })) => bail!("el daemon rechazó la conexión: {reason}"),
+        Ok(Some(ServerMsg::Rejected { reason })) => bail!("el daemon rechazó la conexión: {}", clip(&reason)),
         Ok(Some(msg)) => Ok(msg),
         // Sin respuesta: o no hay mterm en el servidor (el shell dice "command not
         // found" por stderr y cierra), o es un daemon de otra versión.
@@ -135,14 +166,14 @@ where
 pub async fn list_sessions<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Vec<SessionInfo>> {
     match query(stream, ClientMsg::ListSessions).await? {
         ServerMsg::Sessions(s) => Ok(s),
-        other => bail!("respuesta inesperada del daemon: {other:?}"),
+        other => Err(unexpected(&other)),
     }
 }
 
 pub async fn list_agents<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Vec<AgentInfo>> {
     match query(stream, ClientMsg::ListAgents).await? {
         ServerMsg::Agents(a) => Ok(a),
-        other => bail!("respuesta inesperada del daemon: {other:?}"),
+        other => Err(unexpected(&other)),
     }
 }
 
@@ -163,7 +194,7 @@ pub async fn features<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Ve
     match answer {
         Ok(Some(ServerMsg::Features(list))) => Ok(list),
         Ok(Some(ServerMsg::Rejected { .. })) => Ok(Vec::new()),
-        Ok(Some(other)) => bail!("respuesta inesperada del daemon: {other:?}"),
+        Ok(Some(other)) => Err(unexpected(&other)),
         Ok(None) | Err(_) => bail!(
             "no contestó ningún daemon de mterm: ¿está instalado en el servidor y es una versión que habla el protocolo {PROTOCOL_VERSION}?"
         ),
@@ -208,7 +239,7 @@ where
     let hello = ClientMsg::Hello { version: PROTOCOL_VERSION, client: "android".into(), session: session.into(), cols, rows, env: Vec::new() };
     let (host, session) = match handshake(&mut r, &mut w, &hello).await? {
         ServerMsg::Welcome { host, session, .. } => (host, session),
-        other => bail!("respuesta inesperada del daemon: {other:?}"),
+        other => return Err(unexpected(&other)),
     };
 
     let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
@@ -323,7 +354,7 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
             Some(Update::Agents(a))
         }
         ServerMsg::Event { pane, event } => Some(Update::Event { pane, event }),
-        ServerMsg::Notice(n) => Some(Update::Notice(n)),
+        ServerMsg::Notice(n) => Some(Update::Notice(clip(&n))),
         ServerMsg::PaneExited { pane, exit_code } => Some(Update::PaneExited { pane, exit_code }),
         ServerMsg::SessionEnded => Some(Update::SessionEnded),
         // FocusRequest: notificación pulsada en *otro* cliente; Pong, Activity…: no son para nosotros.
@@ -472,6 +503,20 @@ mod tests {
         let mut data: &[u8] = &header;
         let err = read_msg(&mut data).await.unwrap_err().to_string();
         assert!(err.contains("demasiado grande"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn una_respuesta_inesperada_enorme_no_se_vuelca_en_el_error() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(server);
+            let mut r = BufReader::new(r);
+            let _: ClientMsg = protocol::io::read(&mut r).await.unwrap().unwrap();
+            protocol::io::write(&mut w, &ServerMsg::Notice("x".repeat(1 << 20))).await.unwrap();
+        });
+        let err = list_sessions(client).await.unwrap_err().to_string();
+        assert_eq!(err, "respuesta inesperada del daemon: Notice");
+        assert_eq!(clip(&"y".repeat(1 << 20)).chars().count(), MAX_TEXT + 1);
     }
 
     #[tokio::test]
