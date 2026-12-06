@@ -95,6 +95,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.ViewCompat
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -249,9 +252,13 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             }
         }
     }
+    // La vista raíz de la ventana, que sigue viva cuando la terminal ya no está.
+    val root = LocalView.current
     DisposableEffect(Unit) {
         view.post { view.showKeyboard() }
-        onDispose { }
+        // Al salir (flecha Volver, otra pantalla), el teclado que abrió la terminal se va con
+        // ella: si no, se queda en la ficha y en la lista, donde no hay nada que escribir.
+        onDispose { ViewCompat.getWindowInsetsController(root)?.hide(WindowInsetsCompat.Type.ime()) }
     }
 
     fun paste() {
