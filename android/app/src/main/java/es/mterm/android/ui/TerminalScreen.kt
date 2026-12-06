@@ -1,5 +1,6 @@
 package es.mterm.android.ui
 
+import androidx.activity.compose.BackHandler
 import android.util.Base64
 import android.view.HapticFeedbackConstants
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -128,6 +129,21 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     val title by session.title.collectAsState()
     val fontSize by app.settings.fontSize.collectAsState()
     val mods = remember { StickyMods() }
+    // Salir de un shell SSH lo cierra con todo lo que corre en él (no sobrevive como una
+    // sesión de mterm): con un Atrás o un gesto de borde sin querer, preguntar antes.
+    val shellAlive = session.isShell && status == Status.Connected
+    var confirmLeave by remember { mutableStateOf(false) }
+    val leave: () -> Unit = { if (shellAlive) confirmLeave = true else nav.pop() }
+    BackHandler(enabled = shellAlive) { confirmLeave = true }
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("¿Cerrar el shell?") },
+            text = { Text("Lo que corre en él se termina: un shell SSH sin mterm no sigue vivo al salir.") },
+            confirmButton = { TextButton(onClick = { confirmLeave = false; nav.pop() }) { Text("Cerrar", color = MtermColors.red) } },
+            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Seguir") } },
+        )
+    }
     var showPalette by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf<String?>(null) }
@@ -292,7 +308,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             // a la fila de teclas extra y se vuelve con el botón Atrás.
             if (!compact) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(MtermColors.surface)) {
-                    IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+                    IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
                     Column(Modifier.weight(1f)) {
                         Text("$name · ${session.server.label}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         title?.let { Text(it, color = MtermColors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -307,7 +323,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 }
                 tabsLayout?.let { TabRow(it) }
             }
-            StatusBanner(status, compact, onRetry = { session.retry() }, onBack = { nav.pop() })
+            StatusBanner(status, compact, onRetry = { session.retry() }, onBack = leave)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
                 // En el historial, que se note y que se pueda volver al final de un toque.
