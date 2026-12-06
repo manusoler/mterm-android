@@ -72,6 +72,7 @@ fun KeyScreen(nav: Nav) {
     var dialog by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
+    var importError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(restricted, version) {
         line = withContext(Dispatchers.IO) { runCatching { app.deviceKey.publicLine(restricted) }.getOrElse { "error: ${it.message}" } }
@@ -143,23 +144,24 @@ fun KeyScreen(nav: Nav) {
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancelar") } },
         )
-        "import" -> ImportDialog(onDone = { pem, pass ->
-            dialog = null
+        "import" -> ImportDialog(importError, onEdit = { importError = null }, onDone = { pem, pass ->
             busy = "Importando la clave…"
             scope.launch {
-                val msg = withContext(Dispatchers.IO) {
-                    runCatching { app.deviceKey.import(pem, pass) }.fold(
-                        { "Clave importada" },
-                        { "No se pudo importar: no es una clave privada OpenSSH válida, o la frase no es la suya." },
-                    )
-                }
-                if (msg == "Clave importada") clearClipboardIf(context) { it.contains("PRIVATE KEY") }
-                app.connections.dropAll()
-                version++
+                val ok = withContext(Dispatchers.IO) { runCatching { app.deviceKey.import(pem, pass) }.isSuccess }
                 busy = null
-                result = msg
+                if (ok) {
+                    // Solo si de verdad cambió la clave: las conexiones con la anterior sobran.
+                    clearClipboardIf(context) { it.contains("PRIVATE KEY") }
+                    app.connections.dropAll()
+                    version++
+                    dialog = null
+                    result = "Clave importada"
+                } else {
+                    // El diálogo sigue abierto con lo escrito: basta corregir la frase.
+                    importError = "No es una clave privada OpenSSH válida, o la frase no es la suya."
+                }
             }
-        }, onCancel = { dialog = null })
+        }, onCancel = { dialog = null; importError = null })
         "via" -> ViaServerDialog(app.servers.servers.collectAsState().value, onDone = { via, target ->
             dialog = null
             busy = "Instalando la clave en ${target.label} a través de ${via.label}…"
@@ -198,7 +200,7 @@ fun KeyScreen(nav: Nav) {
 fun shellQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
 @Composable
-private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit) {
+private fun ImportDialog(error: String?, onEdit: () -> Unit, onDone: (String, String?) -> Unit, onCancel: () -> Unit) {
     var pem by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     AlertDialog(
@@ -216,7 +218,7 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
                 OutlinedTextField(
-                    pem, { pem = it }, label = { Text("Clave privada (formato OpenSSH)") },
+                    pem, { pem = it; onEdit() }, label = { Text("Clave privada (formato OpenSSH)") },
                     placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----", style = CodeText) },
                     minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth(),
                     // Sin autocorrección ni sugerencias: que el teclado no corrija la clave ni
@@ -224,7 +226,9 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 )
                 OutlinedTextField(
-                    pass, { pass = it }, label = { Text("Frase (si tiene)") }, singleLine = true,
+                    pass, { pass = it; onEdit() }, label = { Text("Frase (si tiene)") }, singleLine = true,
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth(),
