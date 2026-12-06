@@ -398,9 +398,11 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 // Con la sesión terminada, pestañas y teclas ya no pueden hacer nada: fuera.
                 if (!ended) tabsLayout?.let { TabRow(it) }
             }
-            StatusBanner(status, compact, onRetry = { session.retry() }, onBack = leave)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+                // Encima de la terminal y no en la columna: si no, cada corte le quitaba filas y
+                // al volver se las devolvía (dos redimensiones del programa remoto, texto saltando).
+                StatusBanner(status, compact, onRetry = { session.retry() }, onBack = leave, modifier = Modifier.align(Alignment.TopCenter))
                 // En el historial, que se note y que se pueda volver al final de un toque.
                 if (scrolledBack > 0) {
                     Text(
@@ -509,7 +511,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
 }
 
 @Composable
-private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, onBack: () -> Unit) {
+private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val (text, color, action) = when (status) {
         Status.Connected -> return
         Status.Connecting -> Triple("Conectando…", MtermColors.muted, null)
@@ -529,7 +531,7 @@ private fun StatusBanner(status: Status, compact: Boolean, onRetry: () -> Unit, 
     // Fondo de superficie (con un fondo teñido el rojo y el gris no llegaban a 4,5:1) y
     // una franja del color del estado a la izquierda.
     Row(
-        Modifier.fillMaxWidth().background(MtermColors.surface)
+        modifier.fillMaxWidth().background(MtermColors.surface)
             .drawBehind { drawRect(color, size = Size(4.dp.toPx(), size.height)) }
             .padding(horizontal = 12.dp, vertical = if (compact) 0.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
