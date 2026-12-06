@@ -250,7 +250,11 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     }
 
     fun paste() {
-        val text = clipboardText(context) ?: return
+        val text = clipboardText(context)
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(context, "El portapapeles está vacío", Toast.LENGTH_SHORT).show()
+            return
+        }
         session.input(KeyEncoder.paste(text, view.snapshot?.bracketedPaste == true))
     }
 
