@@ -84,10 +84,13 @@ fun EditServerScreen(nav: Nav, id: String?) {
         ) {
             OutlinedTextField(name, { name = it }, label = { Text("Nombre (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+            // Aire entre campos: pegados, la etiqueta flotante del siguiente tocaba el borde.
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 host, { host = it.trim() }, label = { Text("Host o IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Next),
             )
+            Spacer(Modifier.height(8.dp))
             Row {
                 OutlinedTextField(
                     user, { user = it.trim() }, label = { Text("Usuario") }, singleLine = true, modifier = Modifier.weight(2f),

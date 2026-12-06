@@ -65,10 +65,10 @@ fun ServersScreen(nav: Nav) {
             LazyColumn(contentPadding = PaddingValues(horizontal = ScreenMargin, vertical = 12.dp), modifier = Modifier.padding(pad).readableWidth()) {
                 items(servers, key = { it.id }) { s ->
                     Card(
-                        Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable { nav.push(Screen.ServerHome(s.id)) },
+                        Modifier.fillMaxWidth().padding(vertical = CardGap).clickable { nav.push(Screen.ServerHome(s.id)) },
                         colors = mtermCardColors(),
                     ) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.padding(CardPadding), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(s.label, style = MaterialTheme.typography.titleMedium)
                                 Text(s.address, fontFamily = FontFamily.Monospace, color = MtermColors.muted, style = MaterialTheme.typography.bodyMedium)
