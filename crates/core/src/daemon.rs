@@ -157,6 +157,7 @@ fn unexpected(m: &ServerMsg) -> anyhow::Error {
         ServerMsg::Notice(_) => "Notice",
         ServerMsg::SessionEnded => "SessionEnded",
         ServerMsg::Features(_) => "Features",
+        ServerMsg::PaneNav(_) => "PaneNav",
         _ => "otro",
     };
     anyhow::anyhow!("respuesta inesperada del daemon: {kind}")
@@ -275,8 +276,9 @@ where
 /// escritura; lo que vaya pasando llega por `updates`.
 ///
 /// `single_pane`: pedir al daemon un pane por pestaña mientras el móvil mande
-/// en el tamaño (solo si el daemon tiene `single-pane`).
-pub async fn attach<S>(stream: S, session: &str, cols: u16, rows: u16, single_pane: bool, updates: mpsc::UnboundedSender<Update>) -> Result<Attached>
+/// en el tamaño (solo si el daemon tiene `single-pane`). Si además tiene `pane-nav`,
+/// se pide [`Update::PaneNav`]: cuántos panes hay y hacia dónde.
+pub async fn attach<S>(stream: S, session: &str, cols: u16, rows: u16, single_pane: bool, pane_nav: bool, updates: mpsc::UnboundedSender<Update>) -> Result<Attached>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -291,6 +293,9 @@ where
     let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
     if single_pane {
         let _ = tx.send(ClientMsg::SinglePane(true));
+        if pane_nav {
+            let _ = tx.send(ClientMsg::PaneNav(true));
+        }
     }
     tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
@@ -425,6 +430,7 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
         ServerMsg::Notice(n) => Some(Update::Notice(clip(&n))),
         ServerMsg::PaneExited { pane, exit_code } => Some(Update::PaneExited { pane, exit_code }),
         ServerMsg::SessionEnded => Some(Update::SessionEnded),
+        ServerMsg::PaneNav(n) => Some(Update::PaneNav(n)),
         // FocusRequest: notificación pulsada en *otro* cliente; Pong, Activity…: no son para nosotros.
         _ => None,
     }
@@ -493,7 +499,7 @@ mod tests {
         });
 
         let (utx, mut urx) = mpsc::unbounded_channel();
-        let a = attach(client, "trabajo", 40, 10, false, utx).await.unwrap();
+        let a = attach(client, "trabajo", 40, 10, false, false, utx).await.unwrap();
         assert_eq!((a.host.as_str(), a.session.as_str()), ("servidor", "trabajo"));
         assert_eq!(urx.recv().await, Some(Update::Screen { pane: 1, rows: vec![0] }));
         assert_eq!(a.view.lock().unwrap().panes[&1].text(), "$ hola");

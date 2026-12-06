@@ -37,6 +37,8 @@ pub enum Update {
     PaneExited { pane: protocol::PaneId, exit_code: Option<i32> },
     /// La sesión ya no tiene panes.
     SessionEnded,
+    /// Con un pane por pestaña: dónde está el enfocado entre los de su pestaña.
+    PaneNav(protocol::PaneNav),
     /// Se cortó la conexión (red, servidor, daemon caído). `None`: cierre limpio.
     Disconnected(Option<String>),
 }

@@ -150,6 +150,7 @@ async fn fake_daemon(ch: Channel<Msg>, log: Arc<Mutex<Vec<String>>>) {
                         let _ = protocol::io::write(&mut w, &frame(&format!("$ {}", String::from_utf8_lossy(&data).trim()))).await;
                     }
                     ClientMsg::SinglePane(on) => log.lock().unwrap().push(format!("single-pane {on}")),
+                    ClientMsg::PaneNav(on) => log.lock().unwrap().push(format!("pane-nav {on}")),
                     ClientMsg::Detach => break,
                     _ => {}
                 }
@@ -221,7 +222,7 @@ async fn ssh_huella_daemon_y_shell() {
 
     // Attach: pantalla inicial, teclas, y la pantalla responde.
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let a = daemon::attach(remote.proxy().await.unwrap(), "trabajo", 20, 1, true, tx).await.unwrap();
+    let a = daemon::attach(remote.proxy().await.unwrap(), "trabajo", 20, 1, true, true, tx).await.unwrap();
     assert_eq!(a.host, "servidor-de-prueba");
     next_screen(&mut rx).await;
     a.input(b"ls\r".to_vec());
@@ -230,6 +231,7 @@ async fn ssh_huella_daemon_y_shell() {
     assert_eq!(a.view.lock().unwrap().layout.tabs[0].title, "uno");
     a.detach();
     assert!(commands.lock().unwrap().iter().any(|c| c == "single-pane true"));
+    assert!(commands.lock().unwrap().iter().any(|c| c == "pane-nav true"));
 
     // Capacidades y agentes en directo.
     let features = daemon::features(remote.proxy().await.unwrap()).await.unwrap();

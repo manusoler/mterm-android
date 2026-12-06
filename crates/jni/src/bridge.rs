@@ -182,8 +182,10 @@ impl RemoteH {
             // En un móvil no caben splits: un pane por pestaña, si el daemon sabe. Se pregunta
             // a la vez que se abre el canal del attach (el modo se pide tras el Welcome): en
             // serie eran unas tres idas y vueltas más en cada reconexión.
-            let (single, stream) = tokio::join!(self.has(protocol::FEATURE_SINGLE_PANE), self.0.proxy());
-            daemon::attach(stream?, session, cols, rows, single?, tx).await
+            let (features, stream) = tokio::join!(self.features_async(), self.0.proxy());
+            let features = features?;
+            let has = |f: &str| features.iter().any(|x| x == f);
+            daemon::attach(stream?, session, cols, rows, has(protocol::FEATURE_SINGLE_PANE), has(protocol::FEATURE_PANE_NAV), tx).await
         })?;
         Ok(ConnH::new(Kind::Mterm(a), rx))
     }
@@ -458,6 +460,7 @@ fn update_json(u: Update) -> Value {
         Update::Agents(list) => json!({"t": "agents", "agents": agents_json(&list)}),
         Update::PaneExited { pane, exit_code } => json!({"t": "exited", "pane": pane, "code": exit_code}),
         Update::SessionEnded => json!({"t": "ended"}),
+        Update::PaneNav(n) => json!({"t": "panenav", "nav": n}),
         Update::Disconnected(error) => json!({"t": "disconnected", "error": error}),
     }
 }
