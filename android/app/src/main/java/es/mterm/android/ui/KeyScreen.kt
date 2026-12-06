@@ -54,6 +54,8 @@ import es.mterm.android.MtermApp
 import es.mterm.android.core.MtermException
 import es.mterm.android.core.Native
 import es.mterm.android.data.Server
+import es.mterm.android.session.connectFailure
+import es.mterm.android.session.nestedSshFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -146,7 +148,10 @@ fun KeyScreen(nav: Nav) {
             busy = "Importando la clave…"
             scope.launch {
                 val msg = withContext(Dispatchers.IO) {
-                    runCatching { app.deviceKey.import(pem, pass) }.fold({ "Clave importada" }, { "No se pudo leer: ${it.message}" })
+                    runCatching { app.deviceKey.import(pem, pass) }.fold(
+                        { "Clave importada" },
+                        { "No se pudo importar: no es una clave privada OpenSSH válida, o la frase no es la suya." },
+                    )
                 }
                 if (msg == "Clave importada") clearClipboardIf(context) { it.contains("PRIVATE KEY") }
                 app.connections.dropAll()
@@ -159,19 +164,26 @@ fun KeyScreen(nav: Nav) {
             dialog = null
             busy = "Instalando la clave en ${target.label} a través de ${via.label}…"
             scope.launch {
-                val msg = try {
-                    val remote = app.connections.get(via)
-                    val l = line?.takeUnless { it.startsWith("error:") } ?: throw MtermException("error\nNo se pudo leer la clave del móvil.")
+                val msg = run {
+                    val l = line?.takeUnless { it.startsWith("error:") }
+                        ?: return@run "No se pudo instalar: no se puede leer la clave del móvil."
+                    val remote = try {
+                        app.connections.get(via)
+                    } catch (e: MtermException) {
+                        return@run "No se pudo instalar: ${connectFailure(e.kind, e.message, via.label)}."
+                    }
                     val cmd = Native.installCommand(l)
                     // Destino entre comillas y tras «--»: un espacio o un «-» al principio
                     // no puede convertirse en otro comando ni en una opción de ssh.
                     val sshTarget = "-p ${target.port} -- ${shellQuote("${target.user}@${target.host}")}"
-                    withContext(Dispatchers.IO) {
-                        remote.exec("ssh -o BatchMode=yes -o ConnectTimeout=10 $sshTarget ${shellQuote(cmd)}")
+                    try {
+                        withContext(Dispatchers.IO) {
+                            remote.exec("ssh -o BatchMode=yes -o ConnectTimeout=10 $sshTarget ${shellQuote(cmd)}")
+                        }
+                        "Clave instalada en ${target.label} a través de ${via.label}"
+                    } catch (e: MtermException) {
+                        "No se pudo instalar: ${nestedSshFailure(e.message, via.label, target.label)}."
                     }
-                    "Clave instalada en ${target.label} a través de ${via.label}"
-                } catch (e: MtermException) {
-                    "No se pudo: ${e.message}"
                 }
                 busy = null
                 result = msg

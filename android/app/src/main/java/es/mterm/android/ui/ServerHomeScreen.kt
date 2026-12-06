@@ -61,6 +61,7 @@ import es.mterm.android.data.Agent
 import es.mterm.android.data.SessionInfo
 import es.mterm.android.session.Target
 import es.mterm.android.session.TerminalSession
+import es.mterm.android.session.connectFailure
 import es.mterm.android.session.friendlyError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -255,7 +256,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                         reload++
                         "Clave instalada"
                     } catch (e: MtermException) {
-                        if (e.kind == "auth") "Contraseña rechazada (o el servidor no admite contraseñas)" else e.message
+                        if (e.kind == "auth") "Contraseña rechazada (o el servidor no admite contraseñas)"
+                        else "No se pudo instalar: ${connectFailure(e.kind, e.message, server.label)}."
                     }
                     busy = null
                     result = msg
