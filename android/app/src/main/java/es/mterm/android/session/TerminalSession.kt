@@ -6,6 +6,7 @@ import es.mterm.android.core.MtermException
 import es.mterm.android.core.Snapshot
 import es.mterm.android.data.Agent
 import es.mterm.android.data.Layout
+import es.mterm.android.data.PaneNav
 import es.mterm.android.data.Server
 import es.mterm.android.data.objects
 import kotlinx.coroutines.CancellationException
@@ -70,6 +71,9 @@ class TerminalSession(
      *  llegan en el layout y se cambia de uno a otro por dirección. */
     private val _singlePane = MutableStateFlow(false)
     val singlePane: StateFlow<Boolean> = _singlePane
+    /** Con un pane por pestaña, cuántos hay y hacia dónde (null: el daemon no lo dice). */
+    private val _paneNav = MutableStateFlow<PaneNav?>(null)
+    val paneNav: StateFlow<PaneNav?> = _paneNav
     private val _agents = MutableStateFlow<List<Agent>>(emptyList())
     val agents: StateFlow<List<Agent>> = _agents
     private val _title = MutableStateFlow<String?>(null)
@@ -270,6 +274,7 @@ class TerminalSession(
                     Target.Shell -> remote.openShell(cols, rows)
                 }
                 conn = c
+                _paneNav.value = null
                 // Ya preguntadas al conectar (el núcleo las guarda): no va a la red.
                 _singlePane.value = target is Target.Mterm &&
                     runCatching { JSONArray(remote.features()).let { a -> (0 until a.length()).any { a.getString(it) == "single-pane" } } }.getOrDefault(false)
@@ -413,6 +418,7 @@ class TerminalSession(
                 ) _screen.value++
             }
             "agents" -> _agents.value = Agent.listFromArray(o.getJSONArray("agents"))
+            "panenav" -> _paneNav.value = PaneNav.fromJson(o.getJSONObject("nav"))
             "title" -> {
                 // Llegan los títulos de todos los panes de la sesión: se guarda cada uno y se
                 // enseña el del pane que se ve.

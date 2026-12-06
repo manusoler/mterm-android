@@ -111,6 +111,18 @@ data class Layout(val cols: Int, val rows: Int, val tabs: List<Tab>, val panes: 
     }
 }
 
+/** Con un pane por pestaña: el enfocado es el [index] (desde 1) de [count], y si tiene vecino en cada dirección. */
+data class PaneNav(val index: Int, val count: Int, val left: Boolean, val right: Boolean, val up: Boolean, val down: Boolean) {
+    fun has(dir: String) = when (dir) { "left" -> left; "right" -> right; "up" -> up; "down" -> down; else -> false }
+
+    companion object {
+        fun fromJson(o: JSONObject) = PaneNav(
+            o.optInt("index"), o.optInt("count"),
+            o.optBoolean("left"), o.optBoolean("right"), o.optBoolean("up"), o.optBoolean("down"),
+        )
+    }
+}
+
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 
 fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key).takeIf { has(key) }

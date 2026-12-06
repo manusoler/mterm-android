@@ -357,14 +357,20 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 if (singlePane) {
                     // Solo llega el pane enfocado: moverse por los splits por dirección. Un solo
                     // botón que despliega las cuatro, para no quitarle media fila a las pestañas.
+                    // Si el daemon dice cuántos hay (pane-nav): «2/3», y solo las direcciones
+                    // con vecino; con un único pane, nada que cambiar.
                     var paneMenu by remember { mutableStateOf(false) }
-                    Box {
-                        Chip("", selected = paneMenu, color = MtermColors.accent, icon = Icons.Default.OpenWith, desc = "Cambiar de pane", onClick = { paneMenu = true })
+                    val nav by session.paneNav.collectAsState()
+                    if (nav?.let { it.count > 1 } != false) Box {
+                        Chip(
+                            nav?.let { "${it.index}/${it.count}" } ?: "", selected = paneMenu, color = MtermColors.accent, icon = Icons.Default.OpenWith,
+                            desc = "Cambiar de pane" + (nav?.let { ", pane ${it.index} de ${it.count}" } ?: ""), onClick = { paneMenu = true },
+                        )
                         DropdownMenu(expanded = paneMenu, onDismissRequest = { paneMenu = false }) {
                             for ((icon, dir, label) in listOf(
                                 Triple(Icons.Default.West, "left", "a la izquierda"), Triple(Icons.Default.South, "down", "abajo"),
                                 Triple(Icons.Default.North, "up", "arriba"), Triple(Icons.Default.East, "right", "a la derecha"),
-                            )) {
+                            ).filter { nav?.has(it.second) != false }) {
                                 DropdownMenuItem(
                                     text = { Text(if (dir == "left" || dir == "right") "Pane $label" else "Pane de $label") },
                                     leadingIcon = { Icon(icon, null, tint = MtermColors.accent) },
@@ -600,7 +606,13 @@ private fun Chip(
         contentAlignment = Alignment.Center,
       ) {
         if (icon != null) {
-            Icon(icon, null, tint = color ?: MtermColors.fg, modifier = Modifier.size(20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = color ?: MtermColors.fg, modifier = Modifier.size(20.dp))
+                if (text.isNotEmpty()) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(text, style = MaterialTheme.typography.labelLarge, color = MtermColors.fg, maxLines = 1)
+                }
+            }
         } else {
             // Seleccionada, el texto va en el color normal (el de estado no se lee sobre el
             // fondo de selección) y el estado lo dice el glifo.
