@@ -98,7 +98,7 @@ async fn read_msg<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Option<Ser
 /// caracteres.
 const MAX_TEXT: usize = 300;
 
-pub(crate) fn clip(s: &str) -> String {
+pub fn clip(s: &str) -> String {
     let mut s = s.to_string();
     clip_in(&mut s);
     s
@@ -202,7 +202,12 @@ where
 
 pub async fn list_sessions<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> Result<Vec<SessionInfo>> {
     match query(stream, ClientMsg::ListSessions).await? {
-        ServerMsg::Sessions(s) => Ok(s),
+        // Un nombre más largo que lo que se enseña no se puede ni mostrar ni abrir (recortado
+        // sería otro nombre, y abrirlo crearía otra sesión): de un daemon roto o malicioso, fuera.
+        ServerMsg::Sessions(mut s) => {
+            s.retain(|x| x.name.chars().count() <= MAX_TEXT);
+            Ok(s)
+        }
         other => Err(unexpected(&other)),
     }
 }
@@ -279,7 +284,7 @@ where
     let mut r = BufReader::with_capacity(64 * 1024, r);
     let hello = ClientMsg::Hello { version: PROTOCOL_VERSION, client: "android".into(), session: session.into(), cols, rows, env: Vec::new() };
     let (host, session) = match handshake(&mut r, &mut w, &hello).await? {
-        ServerMsg::Welcome { host, session, .. } => (host, session),
+        ServerMsg::Welcome { host, session, .. } => (clip(&host), clip(&session)),
         other => return Err(unexpected(&other)),
     };
 
@@ -451,6 +456,22 @@ mod tests {
             search_match: None,
             kitty_keyboard: 0,
         }))
+    }
+
+    #[tokio::test]
+    async fn nombres_de_sesion_desmedidos_fuera() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let fake = tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(server);
+            let mut r = BufReader::new(r);
+            let _: ClientMsg = protocol::io::read(&mut r).await.unwrap().unwrap();
+            let s = |name: String| SessionInfo { name, clients: 0, tabs: 1, panes: 1 };
+            let list = vec![s("trabajo".into()), s("x".repeat(MAX_TEXT + 1)), s("y".repeat(MAX_TEXT))];
+            protocol::io::write(&mut w, &ServerMsg::Sessions(list)).await.unwrap();
+        });
+        let got = list_sessions(client).await.unwrap();
+        fake.await.unwrap();
+        assert_eq!(got.iter().map(|x| x.name.chars().count()).collect::<Vec<_>>(), vec![7, MAX_TEXT]);
     }
 
     /// Un daemon de mentira al otro lado de un duplex: comprueba el `Hello`,

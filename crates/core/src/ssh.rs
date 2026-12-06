@@ -253,7 +253,7 @@ impl Remote {
             bail!("{KEY_OTHER_OPTIONS_TEXT}");
         }
         if out.status != Some(0) {
-            bail!("no se pudo instalar la clave: {}", String::from_utf8_lossy(&out.stderr).trim());
+            bail!("no se pudo instalar la clave: {}", crate::daemon::clip(String::from_utf8_lossy(&out.stderr).trim()));
         }
         Ok(())
     }

@@ -132,7 +132,8 @@ impl RemoteH {
         let out = rt().block_on(self.0.exec(command))?;
         if out.status != Some(0) {
             let err = String::from_utf8_lossy(&out.stderr);
-            return Err(Failure::other(format!("salió con {:?}: {}", out.status, err.trim())));
+            // Recortado: el stderr puede ser de hasta 1 MiB y acaba en un diálogo.
+            return Err(Failure::other(format!("salió con {:?}: {}", out.status, mterm_mobile_core::daemon::clip(err.trim()))));
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
