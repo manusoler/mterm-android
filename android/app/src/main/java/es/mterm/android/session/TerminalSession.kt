@@ -119,15 +119,27 @@ class TerminalSession(
                 // aún no lo sepan (el keepalive tardaría ~45 s en notarlo).
                 connections.drop(server.id)
                 kick.trySend(Unit)
+                // Sin red, un intento fallido deja la terminal en Failed: al volver la red,
+                // la que ya llegó a conectar vuelve a probar sola.
+                val st = _status.value
+                if (everConnected && !isShell && st is Status.Failed && st.kind == "error") retry()
             }
         }
     }
 
     /** Tras un fallo que no se reintenta solo (`Failed`), volver a intentarlo. */
     fun retry() {
+        // Ya reintentando solo: adelantar el próximo intento sin perder la reconexión.
+        if (_status.value is Status.Reconnecting && job?.isActive == true) {
+            kick.trySend(Unit)
+            return
+        }
         job?.cancel()
         job = scope.launch { run() }
     }
+
+    /** Ya conectó alguna vez: un error de red se reintenta solo (aunque se pulse Reintentar). */
+    @Volatile private var everConnected = false
 
     /** Lo llama la vista al medir: tamaño en celdas. */
     fun resize(cols: Int, rows: Int) {
@@ -202,7 +214,6 @@ class TerminalSession(
     private suspend fun run() {
         sizeKnown.await()
         var attempt = 0
-        var everConnected = false
         while (!closed) {
             val (cols, rows) = size ?: return
             var reason: String
