@@ -1,5 +1,6 @@
 package es.mterm.android.ui
 
+import android.os.Build
 import androidx.compose.ui.window.DialogProperties
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -87,9 +88,15 @@ val CardGap = 6.dp
 fun Modifier.readableWidth(): Modifier =
     fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 600.dp).fillMaxWidth()
 
-fun copyToClipboard(context: Context, label: String, text: String, toast: String = "Copiado") {
+/**
+ * Copia [text]. Desde Android 13 el sistema ya enseña lo copiado: un «Copiado» propio se le
+ * superponía, así que solo sale en versiones anteriores. Un [toast] propio, que dice algo más
+ * (qué hacer con ello, o que lo copió un programa), sale siempre.
+ */
+fun copyToClipboard(context: Context, label: String, text: String, toast: String? = null) {
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
+    val msg = toast ?: "Copiado".takeIf { Build.VERSION.SDK_INT < 33 }
+    msg?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
 }
 
 fun clipboardText(context: Context): String? =
