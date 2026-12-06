@@ -86,6 +86,9 @@ data class PaneRect(val pane: Int, val x: Int, val y: Int, val w: Int, val h: In
 data class Layout(val cols: Int, val rows: Int, val tabs: List<Tab>, val panes: List<PaneRect>, val focus: Int, val zoomed: Boolean) {
     val focusRect: PaneRect? get() = panes.firstOrNull { it.pane == focus }
 
+    /** El mismo layout sin los títulos de las pestañas: para saber si solo han cambiado ellos. */
+    fun withoutTitles() = copy(tabs = tabs.map { it.copy(title = "") })
+
     companion object {
         fun fromJson(o: JSONObject) = Layout(
             cols = o.optInt("cols"),

@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -297,6 +298,41 @@ class TerminalSession(
     /** Títulos por pane (los manda el daemon de todos los panes de la sesión). */
     private val titles = HashMap<Int, String?>()
 
+    // Lo que solo cambia títulos (un agente anima el suyo diez veces por segundo mientras
+    // trabaja) se aplica como mucho cada TITLE_MS: cada cambio recompone la barra y las
+    // pestañas. Lo demás (panes, foco, pestañas nuevas, agentes) se aplica al momento.
+    private val titleLock = Any()
+    private var lastTitlesAt = 0L
+    private var titlesFlush: Job? = null
+    private var pendingLayout: Layout? = null
+    private var pendingTitle: String? = null
+    private var hasPendingTitle = false
+
+    private fun setTitlesThrottled(layout: Layout?, title: String?) = synchronized(titleLock) {
+        if (layout != null) pendingLayout = layout
+        pendingTitle = title
+        hasPendingTitle = true
+        val wait = lastTitlesAt + TITLE_MS - android.os.SystemClock.elapsedRealtime()
+        if (wait <= 0) flushTitles()
+        else if (titlesFlush?.isActive != true) titlesFlush = scope.launch { delay(wait); synchronized(titleLock) { flushTitles() } }
+    }
+
+    /** Con [titleLock]. */
+    private fun flushTitles() {
+        pendingLayout?.let { _layout.value = it }
+        pendingLayout = null
+        if (hasPendingTitle) _title.value = pendingTitle
+        hasPendingTitle = false
+        lastTitlesAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /** Un cambio que se aplica al momento deja atrás lo que estuviera esperando. */
+    private fun dropPendingTitles() = synchronized(titleLock) {
+        pendingLayout = null
+        hasPendingTitle = false
+        titlesFlush?.cancel()
+    }
+
     /** ¿Viene del pane que se ve? En un shell, o antes del primer layout, no hay otro. */
     private fun fromFocused(o: JSONObject): Boolean {
         val l = _layout.value ?: return true
@@ -312,10 +348,16 @@ class TerminalSession(
             "layout" -> {
                 val l = Layout.fromJson(o.getJSONObject("layout"))
                 val old = _layout.value
-                _layout.value = l
                 // Otro pane enfocado: su título (el último que mandó), no el del anterior. Si aún
                 // no ha mandado ninguno (recién conectados), el de su pestaña.
-                _title.value = if (l.focus in titles) titles[l.focus] else l.tabs.firstOrNull { it.active }?.title?.ifEmpty { null }
+                val title = if (l.focus in titles) titles[l.focus] else l.tabs.firstOrNull { it.active }?.title?.ifEmpty { null }
+                if (old != null && old.withoutTitles() == l.withoutTitles()) {
+                    setTitlesThrottled(l, title)
+                } else {
+                    dropPendingTitles()
+                    _layout.value = l
+                    _title.value = title
+                }
                 // Repintar la terminal solo si cambia lo que se pinta (panes, foco, tamaño). El
                 // daemon manda otro layout por cada cambio de título de pestaña, y los agentes lo
                 // animan sin parar mientras trabajan: no hace falta foto ni repintado por eso.
@@ -330,7 +372,7 @@ class TerminalSession(
                 val t = o.optString("title").ifBlank { null }
                 if (titles.size > 256) titles.clear() // panes inventados: que no crezca sin fin
                 titles[o.optInt("pane")] = t
-                if (fromFocused(o)) _title.value = t
+                if (fromFocused(o)) setTitlesThrottled(null, t)
             }
             "bell" -> _messages.tryEmit(Message.Bell)
             // Como el resto de textos de la app, con mayúscula (el daemon los manda en minúscula).
@@ -351,6 +393,8 @@ class TerminalSession(
          * que no hace falta sondear a menudo para ver si se cerró (cada vuelta despierta hilos).
          */
         private const val POLL_MS = 30_000
+        /** Como mucho cuatro cambios de título por segundo (ver [setTitlesThrottled]). */
+        private const val TITLE_MS = 250L
         private val closing = java.util.concurrent.CopyOnWriteArrayList<CompletableDeferred<Unit>>()
 
         /** Espera (hasta [ms]) a que las terminales que se acaban de cerrar suelten el daemon. */
