@@ -1,5 +1,7 @@
 package es.mterm.android.ui
 
+import kotlinx.coroutines.flow.drop
+import es.mterm.android.session.NetworkWatcher
 import android.widget.Toast
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
@@ -128,13 +130,23 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                 "auth" -> HomeState.AuthRejected
                 else -> {
                     app.connections.drop(server.id)
-                    HomeState.Error(e.message ?: "error")
+                    // Falla un refresco (sin red, servidor caído): no tirar lo que ya se veía.
+                    val shown = state as? HomeState.Ready
+                    if (shown != null) {
+                        val why = friendlyError(e.message) ?: "sin conexión"
+                        shown.copy(warning = "No se pudo actualizar ($why): esto es lo último que se cargó.")
+                    } else {
+                        HomeState.Error(e.message ?: "error")
+                    }
                 }
             }
         }
         (state as? HomeState.Ready)?.let { lastHome[id] = it } ?: lastHome.remove(id)
         refreshing = false
     }
+
+    // Vuelve la red (o cambia): refrescar sin esperar a que se pulse Actualizar.
+    LaunchedEffect(Unit) { NetworkWatcher.changes.drop(1).collect { reload++ } }
 
     Scaffold(topBar = {
         BackBar(server.label, nav) {
