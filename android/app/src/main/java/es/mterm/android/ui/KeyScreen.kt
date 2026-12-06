@@ -195,7 +195,8 @@ private fun ImportDialog(onDone: (String, String?) -> Unit, onCancel: () -> Unit
         properties = DialogProperties(dismissOnClickOutside = pem.isEmpty() && pass.isEmpty()),
         title = { Text("Importar clave privada") },
         text = {
-            Column {
+            // Desplazable: con letra grande no cabe y los campos quedaban aplastados.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 SupportingText("Pega una clave en formato OpenSSH. Mejor una propia del móvil que la del PC: así puedes quitarle el acceso solo a él.")
                 Text(
                     "Sustituye a la clave actual del móvil, que deja de existir: no podrás entrar en los servidores que solo tengan esa.",
