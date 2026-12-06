@@ -140,7 +140,10 @@ class TerminalSession(
 
     private fun pause() = synchronized(this) {
         pauseJob = null
-        if (closed || paused || (Foreground.value && onTop) || _status.value != Status.Connected) return
+        // También reintentando: en segundo plano Android 15 corta la red a la app al poco, y los
+        // reintentos fallarían uno tras otro hasta volver.
+        val st = _status.value
+        if (closed || paused || (Foreground.value && onTop) || (st != Status.Connected && st !is Status.Reconnecting)) return
         paused = true
         if (held) { held = false; connections.release(server.id) }
         // Cerrarla despierta el poll: run() ve la pausa y espera a que se vuelva a mirar.
@@ -265,6 +268,12 @@ class TerminalSession(
         sizeKnown.await()
         var attempt = 0
         while (!closed) {
+            if (paused) {
+                while (paused && !closed) kick.receive()
+                if (closed) return
+                _status.value = Status.Connecting
+                attempt = 0
+            }
             val (cols, rows) = size ?: return
             var reason: String
             try {
@@ -273,6 +282,8 @@ class TerminalSession(
                     is Target.Mterm -> remote.attach(target.session, cols, rows)
                     Target.Shell -> remote.openShell(cols, rows)
                 }
+                // En pausa mientras se conectaba: a esperar a que se vuelva a mirar.
+                if (paused) { runCatching { c.close() }; continue }
                 conn = c
                 _paneNav.value = null
                 // Ya preguntadas al conectar (el núcleo las guarda): no va a la red.
@@ -289,13 +300,7 @@ class TerminalSession(
                 val end = pollLoop(c)
                 conn = null
                 runCatching { c.close() }
-                if (paused && !closed) {
-                    while (paused && !closed) kick.receive()
-                    if (closed) return
-                    _status.value = Status.Connecting
-                    attempt = 0
-                    continue
-                }
+                if (paused && !closed) continue
                 when (end) {
                     End.Closed -> return
                     End.SessionEnded -> { _status.value = Status.Ended("La sesión ha terminado"); return }
