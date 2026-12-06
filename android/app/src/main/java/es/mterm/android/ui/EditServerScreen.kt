@@ -156,7 +156,7 @@ fun EditServerScreen(nav: Nav, id: String?) {
                 },
             ) { Text("Guardar") }
             if (missing.isNotEmpty()) {
-                SupportingText("Para guardar falta " + (missing.dropLast(1).joinToString(", ").ifEmpty { null }?.let { "$it y " } ?: "") + missing.last() + ".")
+                SupportingText("Para guardar " + (if (missing.size > 1) "faltan " else "falta ") + (missing.dropLast(1).joinToString(", ").ifEmpty { null }?.let { "$it y " } ?: "") + missing.last() + ".")
             }
             if (existing != null) {
                 Spacer(Modifier.height(8.dp))
