@@ -1,5 +1,7 @@
 package es.mterm.android.ui
 
+import java.util.Date
+import android.text.format.DateFormat
 import kotlinx.coroutines.delay
 import android.os.SystemClock
 import kotlinx.coroutines.flow.drop
@@ -73,7 +75,22 @@ private sealed interface HomeState {
     data object AuthRejected : HomeState
     data class Error(val message: String) : HomeState
     /** `version == null`: sin mterm en el servidor (solo shell). */
-    data class Ready(val version: String?, val sessions: List<SessionInfo>, val agents: List<Agent>, val warning: String? = null) : HomeState
+    data class Ready(
+        val version: String?, val sessions: List<SessionInfo>, val agents: List<Agent>, val warning: String? = null,
+        val loadedAt: Long = System.currentTimeMillis(),
+    ) : HomeState
+}
+
+/** «hace 5 min» desde un instante en ms (`null` si no se sabe). */
+fun ago(sinceMs: Long, now: Long = System.currentTimeMillis()): String? {
+    if (sinceMs <= 0) return null
+    val min = (now - sinceMs).coerceAtLeast(0) / 60_000
+    return when {
+        min < 1 -> "ahora"
+        min < 60 -> "hace $min min"
+        min < 48 * 60 -> "hace ${min / 60} h"
+        else -> "hace ${min / (24 * 60)} días"
+    }
 }
 
 /** Lo mínimo que se ve «Conectando…» antes de un error, para que un reintento se note. */
@@ -141,7 +158,8 @@ fun ServerHomeScreen(nav: Nav, id: String) {
                     val shown = state as? HomeState.Ready
                     if (shown != null) {
                         val why = friendlyError(e.message) ?: "sin conexión"
-                        shown.copy(warning = "No se pudo actualizar ($why): esto es lo último que se cargó.")
+                        val at = DateFormat.getTimeFormat(context).format(Date(shown.loadedAt))
+                        shown.copy(warning = "No se pudo actualizar ($why): esto es lo que se cargó a las $at.")
                     } else {
                         HomeState.Error(e.message ?: "error")
                     }
@@ -299,7 +317,8 @@ private fun ReadyContent(
                         Column(Modifier.weight(1f)) {
                             Text("${a.profile} · ${a.projectName}", style = MaterialTheme.typography.titleMedium)
                             Text(a.detail ?: a.label, color = agentColor(a.state), maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            SupportingText("sesión ${a.session}${a.branch?.let { " · $it" } ?: ""}")
+                            // Cuánto lleva así: para ver qué agente lleva más rato esperando.
+                            SupportingText("sesión ${a.session}${a.branch?.let { " · $it" } ?: ""}${ago(a.sinceMs)?.let { " · $it" } ?: ""}")
                         }
                     }
                 }
