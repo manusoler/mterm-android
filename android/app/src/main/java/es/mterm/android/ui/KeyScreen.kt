@@ -246,14 +246,14 @@ private fun ImportDialog(error: String?, onEdit: () -> Unit, onDone: (String, St
 
 /** Opción de radio: toda la fila es el objetivo (un solo elemento para TalkBack). */
 @Composable
-private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun RadioRow(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected, onClick = null)
+        RadioButton(selected, onClick = null, enabled = enabled)
         Spacer(Modifier.width(12.dp))
-        Text(label)
+        Text(label, color = if (enabled) Color.Unspecified else MtermColors.muted)
     }
 }
 
@@ -275,12 +275,22 @@ private fun ViaServerDialog(servers: List<Server>, onDone: (Server, Server) -> U
                 }
                 Text("A (ya entra el móvil):", style = MaterialTheme.typography.titleSmall)
                 Column(Modifier.selectableGroup()) {
-                    // Si B era el nuevo A, B desaparece de su lista: se vacía en vez de quedar elegido y oculto.
-                    servers.forEach { s -> RadioRow(s.label, via == s) { via = s; if (target == s) target = null } }
+                    servers.forEach { s ->
+                        RadioRow(s.label, via == s) {
+                            via = s
+                            // B no puede ser A: se vacía. Con dos servidores, B es el otro.
+                            if (target == s) target = null
+                            if (target == null && servers.size == 2) target = servers.first { it != s }
+                        }
+                    }
                 }
                 Text("B (instalar aquí):", style = MaterialTheme.typography.titleSmall)
                 Column(Modifier.selectableGroup()) {
-                    servers.filter { it != via }.forEach { s -> RadioRow(s.label, target == s) { target = s } }
+                    // El de A sigue en la lista, desactivado: si desapareciera, las filas de abajo
+                    // cambiarían de sitio justo bajo el dedo.
+                    servers.forEach { s ->
+                        RadioRow(if (s == via) "${s.label} (es A)" else s.label, target == s, enabled = s != via) { target = s }
+                    }
                 }
             }
         },
