@@ -9,6 +9,8 @@ import es.mterm.android.data.Server
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,6 +27,13 @@ class Connections(private val key: DeviceKey, private val knownHosts: KnownHosts
     private val locks = ConcurrentHashMap<String, Mutex>()
 
     /**
+     * Id del servidor de cada conexión que se abre bien (también con contraseña): el servicio
+     * de avisos, parado por una huella o una clave, vuelve a probar en cuanto la app lo arregla.
+     */
+    private val _opened = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val opened: SharedFlow<String> = _opened
+
+    /**
      * La conexión con [server], abriéndola si hace falta.
      * @param accept huella que el usuario aceptó para un servidor nuevo.
      * @throws MtermException `hostkey-unknown` (con la huella), `hostkey-changed`, `auth`…
@@ -33,13 +42,17 @@ class Connections(private val key: DeviceKey, private val knownHosts: KnownHosts
         locks.getOrPut(server.id) { Mutex() }.withLock {
             open[server.id]?.let { if (!it.isClosed) return@withLock it else it.close() }
             val h = Native.connect(server.host, server.port, server.user, key.privatePem(), null, knownHosts.path, accept)
-            Remote(h).also { open[server.id] = it }
+            Remote(h).also {
+                open[server.id] = it
+                _opened.tryEmit(server.id)
+            }
         }
     }
 
     /** Conexión de un solo uso con contraseña (para instalar la clave). */
     suspend fun withPassword(server: Server, password: String, accept: String? = null): Remote = withContext(Dispatchers.IO) {
         Remote(Native.connect(server.host, server.port, server.user, null, password, knownHosts.path, accept))
+            .also { _opened.tryEmit(server.id) }
     }
 
     /** Para cerrar en segundo plano: cerrar espera a las llamadas en curso, que pueden tardar. */

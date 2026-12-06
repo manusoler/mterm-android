@@ -31,7 +31,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Vigila los agentes de los servidores con avisos activados y lanza una
@@ -121,12 +123,13 @@ class AgentWatchService : Service() {
                     app.connections.drop(server.id)
                     if (e.kind == "hostkey-changed" || e.kind == "hostkey-unknown" || e.kind == "auth") {
                         // Esto no se arregla solo: decirlo (una vez) en vez de dejar de avisar en
-                        // silencio, y volver a probar de tarde en tarde por si se arregla en la app.
+                        // silencio, y volver a probar en cuanto la app se conecte a ese servidor
+                        // (huella aceptada, clave instalada) o, si no, de tarde en tarde.
                         if (!problem) {
                             problem = true
                             notifyProblem(server, e.kind)
                         }
-                        delay(5 * 60_000L)
+                        withTimeoutOrNull(5 * 60_000L) { app.connections.opened.first { it == server.id } }
                     } else {
                         // Sin red o servidor caído: conexión nueva tras una espera creciente.
                         failures++
