@@ -290,8 +290,9 @@ class TerminalSession(
             "layout" -> {
                 val l = Layout.fromJson(o.getJSONObject("layout"))
                 _layout.value = l
-                // Otro pane enfocado: su título (el último que mandó), no el del anterior.
-                _title.value = titles[l.focus]
+                // Otro pane enfocado: su título (el último que mandó), no el del anterior. Si aún
+                // no ha mandado ninguno (recién conectados), el de su pestaña.
+                _title.value = if (l.focus in titles) titles[l.focus] else l.tabs.firstOrNull { it.active }?.title?.ifEmpty { null }
                 _screen.value++
             }
             "agents" -> _agents.value = Agent.listFromArray(o.getJSONArray("agents"))
