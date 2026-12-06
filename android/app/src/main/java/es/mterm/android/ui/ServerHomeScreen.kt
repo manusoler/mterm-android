@@ -236,7 +236,12 @@ fun ServerHomeScreen(nav: Nav, id: String) {
     }
 
     if (askSession) {
-        TextPrompt("Nueva sesión", "Nombre", confirm = "Abrir", onDone = {
+        // Un nombre que ya existe abre esa sesión (con sus agentes y procesos): decirlo antes.
+        val existing = (state as? HomeState.Ready)?.sessions.orEmpty().map { it.name }.toSet()
+        TextPrompt("Nueva sesión", "Nombre", confirm = "Abrir",
+            note = { name -> "Ya existe: se abrirá esa sesión, no una nueva.".takeIf { name.trim() in existing } },
+            confirmFor = { name -> if (name.trim() in existing) "Abrir la existente" else "Abrir" },
+            onDone = {
             askSession = false
             nav.openTerminal(server, Target.Mterm(it.trim()))
         }, onCancel = { askSession = false })

@@ -181,6 +181,10 @@ fun TextPrompt(
     help: String? = null,
     /** Una línea larga que se ve entera, partida en varias (la petición a un agente). */
     wrap: Boolean = false,
+    /** Aviso bajo el campo según lo escrito (p. ej. «ya existe»), o `null`. */
+    note: (String) -> String? = { null },
+    /** El botón de aceptar según lo escrito; por defecto, [confirm]. */
+    confirmFor: (String) -> String = { confirm },
     onDone: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -211,10 +215,11 @@ fun TextPrompt(
                 imeAction = if (password) ImeAction.Go else ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onAny = { if (text.text.isNotBlank()) onDone(text.text) }),
+            supportingText = note(text.text)?.let { { Text(it) } },
             modifier = modifier.focusRequester(focus),
         )
     }
-    val confirmButton = @Composable { TextButton(onClick = { onDone(text.text) }, enabled = text.text.isNotBlank()) { Text(confirm) } }
+    val confirmButton = @Composable { TextButton(onClick = { onDone(text.text) }, enabled = text.text.isNotBlank()) { Text(confirmFor(text.text)) } }
     val cancelButton = @Composable { TextButton(onClick = onCancel) { Text("Cancelar") } }
     // El diálogo sabe dónde está el teclado (decorFitsSystemWindows = false + imePadding) y se
     // coloca encima de él.
