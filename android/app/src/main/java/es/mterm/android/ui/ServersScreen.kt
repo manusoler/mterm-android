@@ -62,7 +62,8 @@ fun ServersScreen(nav: Nav) {
                 Text("Añade uno con +. Si solo admite claves, primero copia la clave del móvil (icono de la llave) en su ~/.ssh/authorized_keys.", style = MaterialTheme.typography.bodyMedium)
             }
         } else {
-            LazyColumn(contentPadding = PaddingValues(horizontal = ScreenMargin, vertical = 12.dp), modifier = Modifier.padding(pad).readableWidth()) {
+            // Abajo, sitio para el botón «+» (56 dp más su margen): sin él tapaba el último servidor.
+            LazyColumn(contentPadding = PaddingValues(start = ScreenMargin, end = ScreenMargin, top = 12.dp, bottom = 12.dp + 56.dp + 16.dp), modifier = Modifier.padding(pad).readableWidth()) {
                 items(servers, key = { it.id }) { s ->
                     Card(
                         Modifier.fillMaxWidth().padding(vertical = CardGap).clickable { nav.push(Screen.ServerHome(s.id)) },
