@@ -344,8 +344,8 @@ class TerminalView(context: Context, private val callbacks: Callbacks) : View(co
         }
 
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-            // En la pantalla alternativa el dedo manda flechas: ahí, sin inercia.
-            if (scaling || snapshot?.altScreen == true || abs(vx) > abs(vy) * 2) return false
+            // En la pantalla alternativa o con ratón el dedo manda teclas: ahí, sin inercia.
+            if (scaling || snapshot?.altScreen == true || snapshot?.mouse == true || abs(vx) > abs(vy) * 2) return false
             flingLastY = 0
             flinger.fling(0, 0, 0, vy.toInt(), 0, 0, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2)
             postOnAnimation(flingStep)

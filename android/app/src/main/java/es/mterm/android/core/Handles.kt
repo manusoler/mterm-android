@@ -96,12 +96,17 @@ class Snapshot(val data: IntArray) {
     val cursorKeysApp get() = flags and FLAG_CURSOR_KEYS_APP != 0
     val bracketedPaste get() = flags and FLAG_BRACKETED_PASTE != 0
     val altScreen get() = flags and FLAG_ALT_SCREEN != 0
+    /** El programa pidió eventos de ratón (Claude Code, htop…): el dedo manda la rueda. */
+    val mouse get() = flags and FLAG_MOUSE != 0
+    val mouseSgr get() = flags and FLAG_MOUSE_SGR != 0
 
     companion object {
         const val HEADER = 8
         const val FLAG_CURSOR_KEYS_APP = 1
         const val FLAG_BRACKETED_PASTE = 2
         const val FLAG_ALT_SCREEN = 4
+        const val FLAG_MOUSE = 8
+        const val FLAG_MOUSE_SGR = 16
         const val ATTR_BOLD = 1
         const val ATTR_DIM = 2
         const val ATTR_ITALIC = 4

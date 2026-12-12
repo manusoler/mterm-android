@@ -19,6 +19,14 @@ class KeyEncoderTest {
     }
 
     @Test
+    fun rueda_del_raton_sgr_y_clasica() {
+        assertEquals("\u001b[<64;5;10M", s(KeyEncoder.wheel(true, 4, 9, sgr = true)!!))
+        assertEquals("\u001b[<65;1;1M", s(KeyEncoder.wheel(false, 0, 0, sgr = true)!!))
+        assertEquals("\u001b[M\u0060!!", s(KeyEncoder.wheel(true, 0, 0, sgr = false)!!))
+        assertEquals(null, KeyEncoder.wheel(true, 300, 0, sgr = false))
+    }
+
+    @Test
     fun teclas_de_edicion_y_funcion() {
         assertEquals("\u001b[5~", s(KeyEncoder.key(Key.PAGE_UP)))
         assertEquals("\u001b[3;2~", s(KeyEncoder.key(Key.DELETE, Mods(shift = true))))

@@ -51,6 +51,17 @@ object KeyEncoder {
         return s.toByteArray()
     }
 
+    /**
+     * Un paso de la rueda del ratón (botones 64/65 de xterm) en la celda [col], [row]
+     * (desde 0). La codificación clásica no llega más allá de la columna 223: `null`.
+     */
+    fun wheel(up: Boolean, col: Int, row: Int, sgr: Boolean): ByteArray? {
+        val b = if (up) 64 else 65
+        if (sgr) return "$ESC[<$b;${col + 1};${row + 1}M".toByteArray()
+        if (col > 222 || row > 222) return null
+        return byteArrayOf(0x1b, '['.code.toByte(), 'M'.code.toByte(), (b + 32).toByte(), (col + 33).toByte(), (row + 33).toByte())
+    }
+
     private fun cursor(c: Char, m: Mods, app: Boolean) = when {
         m.any -> "$ESC[1;${m.param}$c"
         app -> "${ESC}O$c"

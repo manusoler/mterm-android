@@ -187,8 +187,13 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
 
             override fun onScrollLines(lines: Int) {
                 val snap = shown[0]?.snapshot ?: return
-                if (snap.altScreen) {
-                    // Pantalla alternativa (less, vim, htop…): el dedo manda flechas.
+                if (snap.mouse) {
+                    // El programa quiere el ratón (Claude Code, htop…): la rueda, como en la GUI
+                    // de mterm. Con flechas, Claude Code recorría los mensajes anteriores.
+                    val wheel = KeyEncoder.wheel(lines > 0, snap.cols / 2, snap.rows / 2, snap.mouseSgr) ?: return
+                    repeat(kotlin.math.abs(lines).coerceAtMost(10)) { session.input(wheel) }
+                } else if (snap.altScreen) {
+                    // Pantalla alternativa (less, vim…): el dedo manda flechas.
                     val k = if (lines > 0) Key.UP else Key.DOWN
                     repeat(kotlin.math.abs(lines)) { session.input(KeyEncoder.key(k, cursorKeysApp = snap.cursorKeysApp)) }
                 } else {
