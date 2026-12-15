@@ -29,6 +29,12 @@
 - [x] Paleta de comandos de mterm (nueva pestaña, split, lanzar agente…).
 - [x] Panel de agentes por servidor; notificación cuando uno te necesita (servicio en primer plano opcional, por servidor). No avisa del pane que ya tienes delante.
 
+## A3 · Ficheros
+
+- [x] Subir un fichero del móvil al servidor («⋮» → Subir fichero…): selector del sistema, carpeta de destino editable (la del pane, si se sabe) y progreso. Por un canal SSH propio con `cat` (ni SFTP ni protocolo de mterm): vale igual en una sesión de mterm que en un shell SSH. Al acabar ofrece pegar la ruta en la terminal.
+- [x] Probado en el emulador (15-12-2026, API 35) contra un sshd y un daemon de mterm aparte: sesión de mterm (carpeta dicha por el daemon), shell SSH (con y sin OSC 7), fichero que ya existe, carpeta que no existe.
+- [ ] Fuera a propósito: descargar, subir carpetas y explorador de ficheros remoto.
+
 ## Cambios en mterm (ADR 0019 de mterm) ✅
 
 Sin cambiar `PROTOCOL_VERSION`: variantes nuevas al final y pregunta de capacidades (`Features`).
@@ -39,3 +45,4 @@ Con un daemon anterior la app funciona igual que antes: splits repartidos y avis
 - [x] Canal de eventos de agentes (`WatchAgents`): la lista al conectar y en cada cambio. El servicio
       de avisos lo usa en vez de sondear `ListAgents`.
 - [x] mterm nuevo instalado en el PC (`./install.sh`, `mterm upgrade` en caliente). En los demás servidores, lo mismo cuando toque.
+- [x] Directorio del pane enfocado (`PaneCwd`, capacidad `pane-cwd`): para proponer dónde dejar un fichero que se sube. Con un daemon anterior se propone el del agente del pane, lo que el shell anuncie por OSC 7 o `~`.

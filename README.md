@@ -7,6 +7,8 @@ App Android para usar desde el móvil las sesiones de [mterm](../mterm) de tus s
   sigue en el servidor y al volver se reconecta y aparece tal cual.
 - **Agentes**: ver qué agentes de código (Claude Code, Codex…) están trabajando en cada servidor y
   recibir una notificación cuando uno te necesita.
+- **Subir ficheros** del móvil a la carpeta donde está la terminal (o a la que digas), por SSH, tanto
+  en una sesión de mterm como en un shell normal.
 - **Servidores sin mterm**: shell SSH normal, con la emulación VT de mterm en el móvil.
 - **Sin terminal local**, a propósito.
 

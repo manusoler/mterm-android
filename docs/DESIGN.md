@@ -59,6 +59,16 @@ No abre terminales locales (ADR 0001).
   pane enfocado. Con `watch-agents`, el servicio tiene un canal `WatchAgents` abierto y el daemon le
   manda cada cambio. Con un daemon anterior, el servicio pregunta `ListAgents` cada *n* segundos (ajustable).
 
+- **Subir ficheros**: el fichero se elige con el selector del sistema (sin permisos de
+  almacenamiento) y viaja por un canal SSH propio de la conexión del servidor: `cat` a un `.part`
+  junto al destino y, al acabar, comprobación de tamaño y `mv` (un corte no deja un fichero a
+  medias con el nombre bueno). No pasa por el daemon ni por la terminal, así que funciona igual
+  con mterm que con un shell SSH. El destino se propone, no se impone: la carpeta del pane (se
+  la pregunta al daemon, `pane-cwd`; si no, la del agente o la que el shell anuncie por OSC 7) o
+  `~`, y se puede cambiar. Mientras dura, desde que se abre el selector, hay un servicio en
+  primer plano: Android 15 corta las conexiones de una app a los ~5 s de dejar de verse, y eso
+  mataría el shell SSH desde el que se sube.
+
 ## Seguridad
 
 - Clave ed25519 generada en el dispositivo; la privada, cifrada con una clave del Android Keystore.
