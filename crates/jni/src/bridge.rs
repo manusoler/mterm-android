@@ -5,7 +5,7 @@ use mterm_mobile_core::protocol::{self, Command, Dir, PaneId};
 use mterm_mobile_core::screen::{Snapshot, Theme};
 use mterm_mobile_core::ssh::append_key_script;
 use mterm_mobile_core::shell::{self, Shell, SHELL_PANE};
-use mterm_mobile_core::ssh::{Auth, ConnectError, HostKeyPolicy, HostKeyProblem, Remote, Server};
+use mterm_mobile_core::ssh::{Auth, ConnectError, HostKeyPolicy, HostKeyProblem, Remote, Server, Upload, UploadError};
 use mterm_mobile_core::{keys, Update};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -183,9 +183,8 @@ impl RemoteH {
             // a la vez que se abre el canal del attach (el modo se pide tras el Welcome): en
             // serie eran unas tres idas y vueltas más en cada reconexión.
             let (features, stream) = tokio::join!(self.features_async(), self.0.proxy());
-            let features = features?;
-            let has = |f: &str| features.iter().any(|x| x == f);
-            daemon::attach(stream?, session, cols, rows, has(protocol::FEATURE_SINGLE_PANE), has(protocol::FEATURE_PANE_NAV), tx).await
+            let caps = daemon::Caps::from_features(&features?);
+            daemon::attach(stream?, session, cols, rows, caps, tx).await
         })?;
         Ok(ConnH::new(Kind::Mterm(a), rx))
     }
@@ -194,6 +193,52 @@ impl RemoteH {
         let (tx, rx) = mpsc::unbounded_channel();
         let sh = rt().block_on(shell::open(&self.0, cols, rows, tx))?;
         Ok(ConnH::new(Kind::Shell(sh), rx))
+    }
+
+    /// Empieza a subir un fichero a la carpeta `dir` del servidor. Error `exists` si ya hay
+    /// uno con ese nombre y no se pidió `overwrite`.
+    pub fn upload(&self, dir: &str, name: &str, overwrite: bool) -> Res<UploadH> {
+        match rt().block_on(self.0.upload_start(dir, name, overwrite)) {
+            Ok(up) => Ok(UploadH { path: up.path().to_string(), up: tokio::sync::Mutex::new(Some(up)) }),
+            Err(UploadError::Exists(name)) => Err(Failure { kind: "exists", detail: name }),
+            Err(UploadError::Other(e)) => Err(e.into()),
+        }
+    }
+}
+
+/// Una subida en marcha (`RemoteH::upload`): la app manda los trozos y al final la cierra.
+pub struct UploadH {
+    /// Ruta absoluta de destino en el servidor.
+    pub path: String,
+    /// `None` cuando ya terminó, bien o mal.
+    up: tokio::sync::Mutex<Option<Upload>>,
+}
+
+impl UploadH {
+    /// Manda un trozo; bloquea mientras el servidor no dé abasto.
+    pub fn write(&self, data: &[u8]) -> Res<()> {
+        rt().block_on(async {
+            let mut g = self.up.lock().await;
+            let up = g.as_mut().ok_or_else(|| Failure::other("la subida ya terminó"))?;
+            Ok(up.write(data).await?)
+        })
+    }
+
+    /// Da la subida por entera: el servidor comprueba el tamaño y le pone su nombre.
+    pub fn finish(&self) -> Res<String> {
+        rt().block_on(async {
+            let up = self.up.lock().await.take().ok_or_else(|| Failure::other("la subida ya terminó"))?;
+            Ok(up.finish().await?)
+        })
+    }
+
+    /// Si no llegó a terminar, la cancela y borra lo que hubiera llegado.
+    pub fn close(&self) {
+        rt().block_on(async {
+            if let Some(up) = self.up.lock().await.take() {
+                up.abort().await;
+            }
+        })
     }
 }
 
@@ -280,11 +325,13 @@ pub struct ConnH {
     /// Shell sin mterm: cuántas filas hacia atrás se mira el historial y cuánto medía este
     /// al fijarlas, para que lo que llega nuevo no mueva lo que se está leyendo.
     shell_view: Mutex<(usize, usize)>,
+    /// Último directorio que anunció cada pane por OSC 7 (los shells que lo hacen).
+    cwds: Mutex<std::collections::HashMap<PaneId, String>>,
 }
 
 impl ConnH {
     fn new(kind: Kind, rx: mpsc::UnboundedReceiver<Update>) -> Self {
-        ConnH { kind, rx: Mutex::new(rx), theme: Theme::default(), closed: tokio::sync::Notify::new(), shell_view: Mutex::new((0, 0)) }
+        ConnH { kind, rx: Mutex::new(rx), theme: Theme::default(), closed: tokio::sync::Notify::new(), shell_view: Mutex::new((0, 0)), cwds: Mutex::default() }
     }
 
     pub fn input(&self, data: Vec<u8>) {
@@ -385,6 +432,15 @@ impl ConnH {
                 Update::Screen { pane, .. } => {
                     screens.insert(pane);
                 }
+                Update::Event { pane, event: mterm_mobile_core::protocol::TermEvent::Cwd(url) } => {
+                    if let Some(dir) = daemon::osc7_path(&url) {
+                        let mut cwds = self.cwds.lock().unwrap();
+                        if cwds.len() > 256 {
+                            cwds.clear(); // panes inventados: que no crezca sin fin
+                        }
+                        cwds.insert(pane, dir);
+                    }
+                }
                 other => out.push(update_json(other)),
             }
         }
@@ -413,6 +469,21 @@ impl ConnH {
             Kind::Mterm(a) => Some(a.host.clone()),
             Kind::Shell(_) => None,
         }
+    }
+
+    /// Directorio del pane que se ve, si se sabe: con mterm lo dice el daemon (o el agente
+    /// del pane); si no, y en un shell SSH, lo último que anunció el shell por OSC 7.
+    pub fn cwd(&self) -> Option<String> {
+        let pane = match &self.kind {
+            Kind::Mterm(a) => {
+                if let Some(dir) = rt().block_on(a.pane_cwd()) {
+                    return Some(dir);
+                }
+                a.view.lock().unwrap().layout.focus
+            }
+            Kind::Shell(_) => SHELL_PANE,
+        };
+        self.cwds.lock().unwrap().get(&pane).cloned()
     }
 }
 

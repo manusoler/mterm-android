@@ -31,7 +31,17 @@ pub struct Attached {
     pub session: String,
     pub view: Arc<Mutex<View>>,
     tx: mpsc::UnboundedSender<ClientMsg>,
+    /// Quién espera la respuesta a un `PaneCwd`, por orden de pregunta. `None`: el daemon
+    /// no sabe contestarla (y preguntársela cortaría la conexión).
+    cwd_asks: Option<CwdAsks>,
 }
+
+type CwdAsks = Arc<Mutex<std::collections::VecDeque<tokio::sync::oneshot::Sender<Option<String>>>>>;
+
+/// Plazo para que el daemon diga el directorio de un pane.
+const CWD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// Una ruta más larga que esto no se toma por buena (`PATH_MAX` en Linux).
+const MAX_PATH: usize = 4096;
 
 impl Attached {
     /// Enviar sin esperar (se puede llamar desde el hilo de la interfaz).
@@ -66,6 +76,55 @@ impl Attached {
     pub fn detach(&self) {
         self.send(ClientMsg::Detach);
     }
+
+    /// Directorio en el que está el pane enfocado, para proponer dónde dejar un fichero que
+    /// se sube. Primero se le pregunta al daemon (capacidad `pane-cwd`: lo lee del proceso
+    /// del pane); si no sabe o no contesta, el de su agente, si el pane tiene uno.
+    pub async fn pane_cwd(&self) -> Option<String> {
+        if let Some(asks) = &self.cwd_asks {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            {
+                let mut q = asks.lock().unwrap();
+                // Las que se cansaron de esperar ya no cuentan.
+                q.retain(|w| !w.is_closed());
+                q.push_back(tx);
+            }
+            self.send(ClientMsg::PaneCwd);
+            if let Ok(Ok(Some(dir))) = tokio::time::timeout(CWD_TIMEOUT, rx).await {
+                return Some(dir);
+            }
+        }
+        let v = self.view.lock().unwrap();
+        let focus = v.layout.focus;
+        v.agents.iter().find(|a| a.pane == focus && a.session == self.session).map(|a| a.cwd.clone()).filter(|d| d.starts_with('/'))
+    }
+}
+
+/// La ruta de un aviso OSC 7 (`file://máquina/ruta`, con `%XX`; algunos shells mandan la
+/// ruta sin más). `None` si no es una ruta absoluta.
+pub fn osc7_path(s: &str) -> Option<String> {
+    let path = match s.strip_prefix("file://") {
+        Some(rest) => &rest[rest.find('/')?..],
+        None => s,
+    };
+    if !path.starts_with('/') || path.len() > MAX_PATH {
+        return None;
+    }
+    let (mut out, bytes, mut i) = (Vec::with_capacity(path.len()), path.as_bytes(), 0);
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (b, ..) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok().filter(|p| !p.chars().any(|c| c.is_control()))
 }
 
 /// Plazo para la primera respuesta del daemon.
@@ -271,14 +330,30 @@ where
     }
 }
 
+/// Capacidades del daemon que usa [`attach`] (se preguntan antes con [`features`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Caps {
+    /// Pedir un pane por pestaña mientras el móvil mande en el tamaño (`single-pane`).
+    pub single_pane: bool,
+    /// Con un pane por pestaña, pedir [`Update::PaneNav`]: cuántos hay y hacia dónde (`pane-nav`).
+    pub pane_nav: bool,
+    /// Se le puede preguntar el directorio del pane, [`Attached::pane_cwd`] (`pane-cwd`).
+    pub pane_cwd: bool,
+}
+
+impl Caps {
+    pub fn from_features(features: &[String]) -> Self {
+        let has = |f: &str| features.iter().any(|x| x == f);
+        Caps { single_pane: has(protocol::FEATURE_SINGLE_PANE), pane_nav: has(protocol::FEATURE_PANE_NAV), pane_cwd: has(protocol::FEATURE_PANE_CWD) }
+    }
+}
+
 /// Se conecta a la sesión `session` (el daemon la crea si no existe) con el
 /// tamaño de la pantalla del móvil, en celdas. Lanza las tareas de lectura y
 /// escritura; lo que vaya pasando llega por `updates`.
 ///
-/// `single_pane`: pedir al daemon un pane por pestaña mientras el móvil mande
-/// en el tamaño (solo si el daemon tiene `single-pane`). Si además tiene `pane-nav`,
-/// se pide [`Update::PaneNav`]: cuántos panes hay y hacia dónde.
-pub async fn attach<S>(stream: S, session: &str, cols: u16, rows: u16, single_pane: bool, pane_nav: bool, updates: mpsc::UnboundedSender<Update>) -> Result<Attached>
+/// `caps`: lo que este daemon sabe hacer de más ([`Caps`]).
+pub async fn attach<S>(stream: S, session: &str, cols: u16, rows: u16, caps: Caps, updates: mpsc::UnboundedSender<Update>) -> Result<Attached>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -291,9 +366,9 @@ where
     };
 
     let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
-    if single_pane {
+    if caps.single_pane {
         let _ = tx.send(ClientMsg::SinglePane(true));
-        if pane_nav {
+        if caps.pane_nav {
             let _ = tx.send(ClientMsg::PaneNav(true));
         }
     }
@@ -310,9 +385,18 @@ where
 
     let view = Arc::new(Mutex::new(View::default()));
     let shared = view.clone();
+    let cwd_asks: Option<CwdAsks> = caps.pane_cwd.then(Default::default);
+    let asks = cwd_asks.clone();
     tokio::spawn(async move {
         let end = loop {
             match read_msg(&mut r).await {
+                // Respuesta a una pregunta de la app: no cambia nada que pintar.
+                Ok(Some(ServerMsg::PaneCwd { cwd, .. })) => {
+                    let waiting = asks.as_ref().and_then(|q| q.lock().unwrap().pop_front());
+                    if let Some(tx) = waiting {
+                        let _ = tx.send(cwd.filter(|d| d.starts_with('/') && d.len() <= MAX_PATH && !d.chars().any(|c| c.is_control())));
+                    }
+                }
                 Ok(Some(msg)) => {
                     if let Some(u) = apply(&shared, msg) {
                         let ended = u == Update::SessionEnded;
@@ -331,7 +415,7 @@ where
         let _ = updates.send(Update::Disconnected(end));
     });
 
-    Ok(Attached { host, session, view, tx })
+    Ok(Attached { host, session, view, tx, cwd_asks })
 }
 
 /// Columnas o filas máximas de una pantalla que se acepta del daemon (de sobra para
@@ -439,6 +523,19 @@ fn apply(view: &Mutex<View>, msg: ServerMsg) -> Option<Update> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ruta_de_osc7() {
+        assert_eq!(osc7_path("file://servidor/home/manu/mis%20cosas").as_deref(), Some("/home/manu/mis cosas"));
+        assert_eq!(osc7_path("file:///srv/a%C3%B1o").as_deref(), Some("/srv/año"));
+        assert_eq!(osc7_path("/tmp/suelta").as_deref(), Some("/tmp/suelta"));
+        // Un `%` que no es de escape se queda como está.
+        assert_eq!(osc7_path("file://h/tmp/100%").as_deref(), Some("/tmp/100%"));
+        assert_eq!(osc7_path("file://solo-maquina"), None);
+        assert_eq!(osc7_path("relativa"), None);
+        assert_eq!(osc7_path("file://h/tmp/con%0Asalto"), None);
+        assert_eq!(osc7_path("file://h/no%FFutf8"), None);
+    }
     use protocol::{Frame, Line};
     use vt::{Cell, Cursor, Modes, MouseMode, Style};
 
@@ -499,7 +596,7 @@ mod tests {
         });
 
         let (utx, mut urx) = mpsc::unbounded_channel();
-        let a = attach(client, "trabajo", 40, 10, false, false, utx).await.unwrap();
+        let a = attach(client, "trabajo", 40, 10, Caps::default(), utx).await.unwrap();
         assert_eq!((a.host.as_str(), a.session.as_str()), ("servidor", "trabajo"));
         assert_eq!(urx.recv().await, Some(Update::Screen { pane: 1, rows: vec![0] }));
         assert_eq!(a.view.lock().unwrap().panes[&1].text(), "$ hola");

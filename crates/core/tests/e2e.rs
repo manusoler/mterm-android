@@ -56,6 +56,8 @@ impl server::Handler for TestServer {
         let Some(ch) = self.channels.lock().unwrap().remove(&id) else { return Ok(()) };
         if cmd.ends_with("mterm proxy") {
             tokio::spawn(fake_daemon(ch, self.commands.clone()));
+        } else if cmd.starts_with("sh -c ") {
+            tokio::spawn(run_for_real(ch, cmd));
         } else {
             tokio::spawn(async move {
                 if cmd.contains("--version") {
@@ -90,6 +92,66 @@ impl server::Handler for TestServer {
             }
         });
         Ok(())
+    }
+}
+
+/// Carpeta personal del «servidor» para las órdenes que se ejecutan de verdad.
+fn home() -> PathBuf {
+    std::env::temp_dir().join(format!("mterm-e2e-home-{}", std::process::id()))
+}
+
+/// Como sshd: la orden, a `sh -c`, con la entrada y las salidas del canal (para la subida
+/// de ficheros, que es un script de shell y hay que verlo funcionar).
+async fn run_for_real(mut ch: Channel<Msg>, cmd: String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut child = tokio::process::Command::new("sh")
+        .arg("-c")
+        .arg(&cmd)
+        .env("HOME", home())
+        .current_dir(home())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let (mut out, mut err) = ([0u8; 8192], Vec::new());
+    let mut out_open = true;
+    loop {
+        tokio::select! {
+            msg = ch.wait() => match msg {
+                Some(ChannelMsg::Data { data }) => {
+                    if let Some(i) = stdin.as_mut() {
+                        let _ = i.write_all(&data).await;
+                    }
+                }
+                Some(ChannelMsg::Eof) => stdin = None,
+                // El cliente cerró el canal (subida cancelada): fuera el proceso.
+                None => {
+                    let _ = child.kill().await;
+                    return;
+                }
+                _ => {}
+            },
+            n = stdout.read(&mut out), if out_open => match n {
+                Ok(n) if n > 0 => {
+                    let _ = ch.data_bytes(out[..n].to_vec()).await;
+                }
+                _ => out_open = false,
+            },
+            status = child.wait(), if !out_open => {
+                let _ = stderr.read_to_end(&mut err).await;
+                if !err.is_empty() {
+                    let _ = ch.extended_data_bytes(1, std::mem::take(&mut err)).await;
+                }
+                let _ = ch.exit_status(status.ok().and_then(|s| s.code()).unwrap_or(255) as u32).await;
+                let _ = ch.eof().await;
+                let _ = ch.close().await;
+                return;
+            }
+        }
     }
 }
 
@@ -151,6 +213,9 @@ async fn fake_daemon(ch: Channel<Msg>, log: Arc<Mutex<Vec<String>>>) {
                     }
                     ClientMsg::SinglePane(on) => log.lock().unwrap().push(format!("single-pane {on}")),
                     ClientMsg::PaneNav(on) => log.lock().unwrap().push(format!("pane-nav {on}")),
+                    ClientMsg::PaneCwd => {
+                        let _ = protocol::io::write(&mut w, &ServerMsg::PaneCwd { pane: 1, cwd: Some("/srv/proyecto".into()) }).await;
+                    }
                     ClientMsg::Detach => break,
                     _ => {}
                 }
@@ -222,13 +287,15 @@ async fn ssh_huella_daemon_y_shell() {
 
     // Attach: pantalla inicial, teclas, y la pantalla responde.
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let a = daemon::attach(remote.proxy().await.unwrap(), "trabajo", 20, 1, true, true, tx).await.unwrap();
+    let a = daemon::attach(remote.proxy().await.unwrap(), "trabajo", 20, 1, daemon::Caps { single_pane: true, pane_nav: true, pane_cwd: true }, tx).await.unwrap();
     assert_eq!(a.host, "servidor-de-prueba");
     next_screen(&mut rx).await;
     a.input(b"ls\r".to_vec());
     next_screen(&mut rx).await;
     assert_eq!(a.view.lock().unwrap().panes[&1].text(), "$ ls");
     assert_eq!(a.view.lock().unwrap().layout.tabs[0].title, "uno");
+    // Dónde está el pane (para proponer el destino de una subida).
+    assert_eq!(a.pane_cwd().await.as_deref(), Some("/srv/proyecto"));
     a.detach();
     assert!(commands.lock().unwrap().iter().any(|c| c == "single-pane true"));
     assert!(commands.lock().unwrap().iter().any(|c| c == "pane-nav true"));
@@ -288,4 +355,79 @@ async fn autenticacion_y_clave_cambiada() {
         Err(ConnectError::HostKey(HostKeyProblem::Changed { fingerprint, .. })) => assert_eq!(fingerprint, fp),
         other => panic!("se esperaba clave cambiada, no {:?}", other.err()),
     }
+}
+
+#[tokio::test]
+async fn subir_un_fichero() {
+    use mterm_mobile_core::ssh::UploadError;
+    let key = Arc::new(keys::generate("prueba@movil").unwrap());
+    let (port, _) = start(key.public_key().clone()).await;
+    let server = Server { host: "127.0.0.1".into(), port, user: "manu".into() };
+    let kh = known_hosts("subir");
+    let fp = match Remote::connect(&server, Auth::Key(key.clone()), HostKeyPolicy { known_hosts: kh.clone(), accept: None }).await {
+        Err(ConnectError::HostKey(HostKeyProblem::Unknown { fingerprint, .. })) => fingerprint,
+        _ => panic!("debería pedir la huella"),
+    };
+    let remote = Remote::connect(&server, Auth::Key(key), HostKeyPolicy { known_hosts: kh, accept: Some(fp) }).await.unwrap();
+
+    // Carpeta y nombre con espacios y un apóstrofo: todo va entre comillas de shell.
+    let home = home();
+    let dir = home.join("mis cosas");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let name = "informe de l'año.bin";
+    let dest = dir.join(name);
+    let content: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let parts = || std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().ends_with(".part")).count();
+
+    let mut up = remote.upload_start("~/mis cosas", name, false).await.unwrap();
+    assert_eq!(up.path(), dest.to_str().unwrap());
+    for chunk in content.chunks(64 * 1024) {
+        up.write(chunk).await.unwrap();
+    }
+    assert_eq!(up.sent(), content.len() as u64);
+    // Hasta que acaba no existe con su nombre: solo el provisional.
+    assert!(!dest.exists());
+    assert_eq!(parts(), 1);
+    assert_eq!(up.finish().await.unwrap(), dest.to_str().unwrap());
+    assert!(std::fs::read(&dest).unwrap() == content, "contenido distinto");
+    assert_eq!(parts(), 0);
+
+    // Ya existe: no se pisa sin permiso, y el que había sigue entero.
+    match remote.upload_start(dir.to_str().unwrap(), name, false).await {
+        Err(UploadError::Exists(n)) => assert_eq!(n, name),
+        other => panic!("debería avisar de que existe: {:?}", other.map(|u| u.path().to_string())),
+    }
+    assert!(std::fs::read(&dest).unwrap() == content);
+    assert_eq!(parts(), 0);
+    let mut up = remote.upload_start(dir.to_str().unwrap(), name, true).await.unwrap();
+    up.write(b"nuevo").await.unwrap();
+    up.finish().await.unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), b"nuevo");
+
+    // Cancelar no deja nada.
+    let mut up = remote.upload_start("mis cosas", "a medias.txt", false).await.unwrap();
+    up.write(b"medio fichero").await.unwrap();
+    up.abort().await;
+    assert!(!dir.join("a medias.txt").exists());
+    assert_eq!(parts(), 0);
+
+    // Un fichero vacío también se sube.
+    let up = remote.upload_start("", "vacío", false).await.unwrap();
+    let path = up.finish().await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"");
+
+    // El nombre no puede salirse de la carpeta.
+    let up = remote.upload_start("~/mis cosas", "../../fuera.txt", false).await.unwrap();
+    assert_eq!(up.path(), dir.join("fuera.txt").to_str().unwrap());
+    up.abort().await;
+
+    for (d, n, text) in [("~/no existe", "x", "no existe"), ("~", "mis cosas", "es una carpeta"), ("/proc", "x", "no se puede escribir")] {
+        match remote.upload_start(d, n, false).await {
+            Err(UploadError::Other(e)) => assert!(e.to_string().contains(text), "{e}"),
+            other => panic!("{d}/{n} debería fallar: {:?}", other.map(|u| u.path().to_string())),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
 }

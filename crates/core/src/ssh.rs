@@ -146,6 +146,7 @@ impl client::Handler for Client {
 }
 
 /// Una conexión SSH abierta con un servidor.
+#[derive(Clone)]
 pub struct Remote {
     handle: Arc<Handle<Client>>,
     pub server: Server,
@@ -338,6 +339,264 @@ impl Remote {
     pub async fn close(&self) {
         let _ = self.handle.disconnect(Disconnect::ByApplication, "", "es").await;
     }
+
+    /// Empieza a subir un fichero a la carpeta `dir` del servidor (`~`, `~/algo`, absoluta, o
+    /// relativa a la carpeta personal) con el nombre `name`. Va por un canal propio de esta
+    /// conexión, con `cat` al otro lado: sirve igual con mterm que con un shell SSH normal, y
+    /// no pide SFTP. Lo que se manda con [`Upload::write`] cae en un `.part` junto al destino;
+    /// [`Upload::finish`] comprueba que llegó entero y le pone el nombre definitivo.
+    pub async fn upload_start(&self, dir: &str, name: &str, overwrite: bool) -> Result<Upload, UploadError> {
+        let name = upload_name(name)?;
+        let suffix = part_suffix();
+        let script = upload_script(dir, &name, &suffix, overwrite)?;
+        let mut ch = self.handle.channel_open_session().await.context("abrir canal")?;
+        let ready = async {
+            ch.exec(true, script).await.context("ejecutar")?;
+            let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), None);
+            while let Some(msg) = ch.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => {
+                        out.extend_from_slice(&data);
+                        if let Some(path) = upload_ready(&out) {
+                            return Ok(path);
+                        }
+                    }
+                    ChannelMsg::ExtendedData { data, ext: 1 } => err.extend_from_slice(&data),
+                    ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                    _ => {}
+                }
+                if out.len() + err.len() > UPLOAD_MAX_ANSWER {
+                    return Err(anyhow!("el servidor contestó algo inesperado al preparar la subida").into());
+                }
+            }
+            let detail = crate::daemon::clip(String::from_utf8_lossy(&err).trim());
+            Err(match status {
+                Some(UPLOAD_NO_DIR) => anyhow!("la carpeta {} no existe en el servidor (o no se puede entrar)", shown_dir(dir)).into(),
+                Some(UPLOAD_EXISTS) => UploadError::Exists(name.clone()),
+                Some(UPLOAD_IS_DIR) => anyhow!("«{name}» ya existe en esa carpeta y es una carpeta").into(),
+                Some(UPLOAD_NO_WRITE) => anyhow!("no se puede escribir en {}: {detail}", shown_dir(dir)).into(),
+                _ => anyhow!("no se pudo preparar la subida: {detail}").into(),
+            })
+        };
+        let res = tokio::time::timeout(EXEC_TIMEOUT, ready).await;
+        let path = match res {
+            Ok(Ok(path)) => path,
+            other => {
+                let _ = ch.close().await;
+                return Err(other.map_err(|_| anyhow!("el servidor no contestó en {} s", EXEC_TIMEOUT.as_secs()))?.err().unwrap_or_else(|| anyhow!("subida no preparada").into()));
+            }
+        };
+        let tmp = format!("{path}{suffix}");
+        Ok(Upload { remote: self.clone(), ch, path, tmp, sent: 0 })
+    }
+}
+
+/// Por qué no empezó una subida.
+#[derive(Debug)]
+pub enum UploadError {
+    /// Ya hay un fichero con ese nombre: preguntar y, si acaso, repetir con `overwrite`.
+    Exists(String),
+    Other(anyhow::Error),
+}
+
+impl From<anyhow::Error> for UploadError {
+    fn from(e: anyhow::Error) -> Self {
+        UploadError::Other(e)
+    }
+}
+
+impl std::fmt::Display for UploadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UploadError::Exists(name) => write!(f, "«{name}» ya existe en esa carpeta"),
+            UploadError::Other(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+impl std::error::Error for UploadError {}
+
+/// Una subida en marcha ([`Remote::upload_start`]).
+pub struct Upload {
+    remote: Remote,
+    ch: russh::Channel<client::Msg>,
+    /// Ruta absoluta que tendrá el fichero en el servidor.
+    path: String,
+    /// Donde se escribe mientras tanto.
+    tmp: String,
+    sent: u64,
+}
+
+impl Upload {
+    /// Ruta absoluta de destino, según el servidor.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn sent(&self) -> u64 {
+        self.sent
+    }
+
+    /// Manda un trozo. Espera si el servidor va más lento (la ventana del canal): quien
+    /// llama no acumula el fichero en memoria.
+    pub async fn write(&mut self, data: &[u8]) -> Result<()> {
+        match tokio::time::timeout(UPLOAD_STALL, self.ch.data(data)).await {
+            Ok(Ok(())) => {
+                self.sent += data.len() as u64;
+                Ok(())
+            }
+            Ok(Err(_)) => {
+                // `cat` murió (disco lleno, cuota…) o se cortó la conexión: lo que dijera.
+                let why = self.stderr_so_far().await;
+                bail!("el servidor dejó de aceptar el fichero{}", if why.is_empty() { String::new() } else { format!(": {why}") })
+            }
+            Err(_) => bail!("el servidor no acepta datos desde hace {} s", UPLOAD_STALL.as_secs()),
+        }
+    }
+
+    /// Lo que el canal tuviera pendiente por stderr, sin esperar más de un momento.
+    async fn stderr_so_far(&mut self) -> String {
+        let mut err = Vec::new();
+        let read = async {
+            while let Some(msg) = self.ch.wait().await {
+                if let ChannelMsg::ExtendedData { data, ext: 1 } = msg {
+                    err.extend_from_slice(&data);
+                    if err.len() > UPLOAD_MAX_ANSWER {
+                        break;
+                    }
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
+        crate::daemon::clip(String::from_utf8_lossy(&err).trim())
+    }
+
+    /// Cierra la subida: comprueba en el servidor que llegaron todos los bytes y le pone al
+    /// fichero su nombre. Devuelve la ruta absoluta. Sin esa comprobación, un corte a media
+    /// subida dejaría un fichero truncado con el nombre bueno (`cat` acaba «bien» al cerrarse
+    /// su entrada).
+    pub async fn finish(mut self) -> Result<String> {
+        let ended = async {
+            self.ch.eof().await.context("cerrar el envío")?;
+            let (mut err, mut status) = (Vec::new(), None);
+            while let Some(msg) = self.ch.wait().await {
+                match msg {
+                    ChannelMsg::ExtendedData { data, ext: 1 } if err.len() < UPLOAD_MAX_ANSWER => err.extend_from_slice(&data),
+                    ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                    _ => {}
+                }
+            }
+            if status != Some(0) {
+                bail!("el servidor no pudo guardar el fichero: {}", crate::daemon::clip(String::from_utf8_lossy(&err).trim()));
+            }
+            Ok(())
+        };
+        let ended = tokio::time::timeout(EXEC_TIMEOUT, ended).await.unwrap_or_else(|_| Err(anyhow!("el servidor no contestó en {} s", EXEC_TIMEOUT.as_secs())));
+        if let Err(e) = ended {
+            self.discard().await;
+            return Err(e);
+        }
+        let (t, f) = (shell_quote(&self.tmp), shell_quote(&self.path));
+        let check = format!("if [ $(wc -c < {t}) -eq {n} ]; then mv -f -- {t} {f}; else rm -f -- {t}; exit {UPLOAD_SHORT}; fi", n = self.sent);
+        let out = self.remote.exec(&format!("sh -c {}", shell_quote(&check))).await?;
+        match out.status {
+            Some(0) => Ok(self.path),
+            Some(UPLOAD_SHORT) => bail!("el fichero llegó incompleto al servidor; no se ha guardado"),
+            _ => bail!("no se pudo dejar el fichero en su sitio: {}", crate::daemon::clip(String::from_utf8_lossy(&out.stderr).trim())),
+        }
+    }
+
+    /// Cancela: cierra el canal y borra lo que hubiera llegado.
+    pub async fn abort(self) {
+        self.discard().await;
+    }
+
+    async fn discard(&self) {
+        let _ = self.ch.close().await;
+        let rm = format!("rm -f -- {}", shell_quote(&self.tmp));
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.remote.exec(&format!("sh -c {}", shell_quote(&rm)))).await;
+    }
+}
+
+/// Sin datos aceptados en este tiempo, la subida se da por colgada.
+const UPLOAD_STALL: Duration = Duration::from_secs(60);
+/// Tope de lo que se lee del servidor al preparar una subida (ruido de un `.bashrc` incluido).
+const UPLOAD_MAX_ANSWER: usize = 64 * 1024;
+/// Marca de la línea con la que el script dice que ya espera los datos, y dónde irán.
+const UPLOAD_MARK: &str = "MTERM-UP ";
+// Códigos de salida del script de [`upload_script`] (y del de [`Upload::finish`]).
+const UPLOAD_NO_DIR: u32 = 3;
+const UPLOAD_EXISTS: u32 = 4;
+const UPLOAD_IS_DIR: u32 = 5;
+const UPLOAD_NO_WRITE: u32 = 6;
+const UPLOAD_SHORT: u32 = 7;
+
+/// El nombre con el que se guarda: sin carpetas (lo elige otra app del móvil, no es de
+/// fiar) ni caracteres de control, y que no sea `.` ni `..`.
+fn upload_name(name: &str) -> Result<String> {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let clean: String = base.chars().filter(|c| !c.is_control()).collect();
+    let clean = clean.trim();
+    if clean.is_empty() || clean == "." || clean == ".." {
+        bail!("nombre de fichero no válido");
+    }
+    if clean.len() > 240 {
+        bail!("nombre de fichero demasiado largo");
+    }
+    Ok(clean.to_string())
+}
+
+/// Sufijo del fichero provisional: distinto en cada subida, para que dos a la vez del mismo
+/// nombre no se pisen.
+fn part_suffix() -> String {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    format!(".{:08x}{:02x}.part", t as u32, N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u8)
+}
+
+/// La carpeta como expresión de shell: `~` y `~/…` son la carpeta personal (entre comillas
+/// la virgulilla no se expandiría); lo demás, literal.
+fn dir_expr(dir: &str) -> Result<String> {
+    let dir = dir.trim();
+    if dir.chars().any(|c| c.is_control()) {
+        bail!("carpeta con caracteres no válidos");
+    }
+    Ok(match dir {
+        "" | "~" => "\"$HOME\"".to_string(),
+        d => match d.strip_prefix("~/") {
+            Some(rest) => format!("\"$HOME\"/{}", shell_quote(rest)),
+            None => shell_quote(d),
+        },
+    })
+}
+
+fn shown_dir(dir: &str) -> &str {
+    match dir.trim() {
+        "" => "~",
+        d => d,
+    }
+}
+
+/// Script (POSIX, en una línea y con `sh -c`: el shell del usuario puede ser fish o csh)
+/// que comprueba el destino, lo anuncia con [`UPLOAD_MARK`] y se queda copiando su entrada
+/// al fichero provisional.
+fn upload_script(dir: &str, name: &str, suffix: &str, overwrite: bool) -> Result<String> {
+    let script = format!(
+        "d={dir}; d=$(cd -- \"$d\" 2>/dev/null && pwd) || exit {UPLOAD_NO_DIR}; f=${{d%/}}/{name}; \
+         [ -d \"$f\" ] && exit {UPLOAD_IS_DIR}; [ -e \"$f\" ] && [ {over} = 0 ] && exit {UPLOAD_EXISTS}; \
+         t=$f{suffix}; true > \"$t\" || exit {UPLOAD_NO_WRITE}; printf '{UPLOAD_MARK}%s\\n' \"$f\"; exec cat > \"$t\"",
+        dir = dir_expr(dir)?,
+        name = shell_quote(name),
+        over = u8::from(overwrite),
+    );
+    Ok(format!("sh -c {}", shell_quote(&script)))
+}
+
+/// La ruta de destino, cuando el script ya la ha anunciado en una línea entera.
+fn upload_ready(out: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(out);
+    let line = text.split_inclusive('\n').find(|l| l.starts_with(UPLOAD_MARK) && l.ends_with('\n'))?;
+    Some(line[UPLOAD_MARK.len()..].trim_end_matches(['\n', '\r']).to_string())
 }
 
 const MTERM: &str = "mterm proxy";

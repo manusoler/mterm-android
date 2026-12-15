@@ -7,6 +7,7 @@
 //! mterm-probe [-p PUERTO] [-k CLAVE] [--accept HUELLA] usuario@host info
 //! mterm-probe … usuario@host attach [SESIÓN]   # pinta la pantalla y se desconecta
 //! mterm-probe … usuario@host shell             # shell SSH normal (sin mterm)
+//! mterm-probe … usuario@host put FICHERO [CARPETA]   # sube un fichero (a ~ si no se dice)
 //! ```
 //!
 //! Usa su propio `known_hosts` (`~/.local/state/mterm-probe/known_hosts`),
@@ -22,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-const USO: &str = "uso: mterm-probe [-p PUERTO] [-k CLAVE] [--accept HUELLA] usuario@host (info | attach [SESIÓN] | shell)";
+const USO: &str = "uso: mterm-probe [-p PUERTO] [-k CLAVE] [--accept HUELLA] usuario@host (info | attach [SESIÓN] | shell | put FICHERO [CARPETA])";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -73,7 +74,7 @@ async fn main() -> Result<()> {
         ("attach", rest) => {
             let session = rest.first().map(String::as_str).unwrap_or("default");
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let a = daemon::attach(remote.proxy().await?, session, 80, 24, false, false, tx).await?;
+            let a = daemon::attach(remote.proxy().await?, session, 80, 24, daemon::Caps::default(), tx).await?;
             println!("conectado a «{}» en {}", a.session, a.host);
             settle(&mut rx).await;
             {
@@ -94,6 +95,17 @@ async fn main() -> Result<()> {
             settle(&mut rx).await;
             print_snapshot(&Snapshot::from_terminal(&Theme::default(), &sh.term.lock().unwrap()));
             sh.close();
+        }
+        ("put", [file, dir @ ..]) if dir.len() <= 1 => {
+            let name = std::path::Path::new(file).file_name().context("falta el nombre del fichero")?.to_string_lossy().into_owned();
+            let data = std::fs::read(file).with_context(|| format!("leer {file}"))?;
+            let dir = dir.first().map(String::as_str).unwrap_or("~");
+            // Como la app: si ya existe no se pisa (ella pregunta; aquí, se dice y ya).
+            let mut up = remote.upload_start(dir, &name, false).await?;
+            for chunk in data.chunks(64 * 1024) {
+                up.write(chunk).await?;
+            }
+            println!("subido a {} ({} bytes)", up.finish().await?, data.len());
         }
         _ => bail!(USO),
     }

@@ -5,7 +5,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::bridge::{self, ConnH, ConnectArgs, Failure, RemoteH, Res, WatchH};
+use crate::bridge::{self, ConnH, ConnectArgs, Failure, RemoteH, Res, UploadH, WatchH};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jint, jintArray, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
@@ -267,6 +267,61 @@ pub extern "system" fn Java_es_mterm_android_core_Native_openShell(mut env: JNIE
     ret(&mut env, r, |_, c| into_handle(c))
 }
 
+// ───────────────────────────── Subir ficheros ─────────────────────────────
+
+/// Empieza una subida a `dir` (carpeta del servidor) con el nombre `name`. Lanza `exists`
+/// si ya hay un fichero así y `overwrite` es falso.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_uploadStart(mut env: JNIEnv, _: JClass, h: jlong, dir: JString, name: JString, overwrite: jboolean) -> jlong {
+    let dir = string(&mut env, &dir).unwrap_or_default();
+    let name = string(&mut env, &name).unwrap_or_default();
+    let r = get::<RemoteH>(h).ok_or_else(closed).and_then(|r| r.upload(&dir, &name, overwrite == JNI_TRUE));
+    ret(&mut env, r, |_, u| into_handle(u))
+}
+
+/// Ruta absoluta que tendrá el fichero en el servidor.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_uploadPath(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    match get::<UploadH>(h) {
+        Some(u) => jstr(&mut env, &u.path),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Manda los primeros `len` bytes de `data`. Bloquea mientras el servidor no dé abasto.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_uploadWrite(mut env: JNIEnv, _: JClass, h: jlong, data: JByteArray, len: jint) {
+    let mut buf = vec![0i8; len.max(0) as usize];
+    let r = match env.get_byte_array_region(&data, 0, &mut buf) {
+        Ok(()) => {
+            // SAFETY: `i8` y `u8` tienen el mismo tamaño y alineación.
+            let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len()) };
+            get::<UploadH>(h).ok_or_else(closed).and_then(|u| u.write(bytes))
+        }
+        // Ya hay una excepción de Java pendiente (índices fuera del array).
+        Err(_) => return,
+    };
+    if let Err(f) = r {
+        throw(&mut env, f);
+    }
+}
+
+/// Cierra la subida y devuelve la ruta del fichero ya en su sitio.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_uploadFinish(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    let r = get::<UploadH>(h).ok_or_else(closed).and_then(|u| u.finish());
+    ret_str(&mut env, r)
+}
+
+/// Suelta el handle; si la subida no había terminado, la cancela.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_uploadClose(_env: JNIEnv, _: JClass, h: jlong) {
+    if let Some(u) = get::<UploadH>(h) {
+        u.close();
+    }
+    free::<UploadH>(h);
+}
+
 // ───────────────────────────── Conexiones ─────────────────────────────
 
 #[unsafe(no_mangle)]
@@ -311,6 +366,15 @@ pub extern "system" fn Java_es_mterm_android_core_Native_connIsShell(_env: JNIEn
 pub extern "system" fn Java_es_mterm_android_core_Native_connHost(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
     match get::<ConnH>(h).and_then(|c| c.host()) {
         Some(host) => jstr(&mut env, &host),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Directorio del pane que se ve, o `null` si no se sabe (puede preguntar al daemon: bloquea).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_mterm_android_core_Native_connCwd(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    match get::<ConnH>(h).and_then(|c| c.cwd()) {
+        Some(dir) => jstr(&mut env, &dir),
         None => std::ptr::null_mut(),
     }
 }
