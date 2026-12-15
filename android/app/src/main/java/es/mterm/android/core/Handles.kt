@@ -43,7 +43,23 @@ class Remote(h: Long) : Handle(h) {
     fun watchAgents() = AgentWatch(with { Native.watchAgents(it) })
     fun attach(session: String, cols: Int, rows: Int) = Conn(with { Native.attach(it, session, cols, rows) })
     fun openShell(cols: Int, rows: Int) = Conn(with { Native.openShell(it, cols, rows) })
+    /**
+     * Empieza a subir un fichero a la carpeta [dir] del servidor (`~`, absoluta…), por un canal
+     * aparte. Lanza `exists` si ya hay uno con ese nombre y no se pide [overwrite].
+     */
+    fun upload(dir: String, name: String, overwrite: Boolean) = Upload(with { Native.uploadStart(it, dir, name, overwrite) })
     override fun free(h: Long) = Native.remoteClose(h)
+}
+
+/** Una subida en marcha (`Remote.upload`). Cerrarla sin [finish] la cancela y borra lo subido. */
+class Upload(h: Long) : Handle(h) {
+    /** Ruta absoluta que tendrá el fichero en el servidor. */
+    val path: String = with { Native.uploadPath(it) }.orEmpty()
+    /** Manda los primeros [len] bytes de [data]; bloquea mientras el servidor no dé abasto. */
+    fun write(data: ByteArray, len: Int) = with { Native.uploadWrite(it, data, len) }
+    /** El servidor comprueba que llegó entero y le pone su nombre; devuelve la ruta. */
+    fun finish(): String = with { Native.uploadFinish(it) }
+    override fun free(h: Long) = Native.uploadClose(h)
 }
 
 /** Lista de agentes en cada cambio (`Remote.watchAgents`). */
@@ -70,6 +86,8 @@ class Conn(h: Long) : Handle(h) {
     fun poll(timeoutMs: Int): String? = with { Native.connPoll(it, timeoutMs) }
     fun snapshot(pane: Int = 0): Snapshot? = with { Native.connSnapshot(it, pane) }?.let(::Snapshot)
     fun text(pane: Int = 0): String = with { Native.connText(it, pane) }
+    /** Carpeta en la que está el pane que se ve, si se sabe. Puede preguntar al daemon: bloquea. */
+    fun cwd(): String? = with { Native.connCwd(it) }
     override fun free(h: Long) = Native.connClose(h)
 
     /** El `poll` en curso espera mucho y tiene el cerrojo: se le despierta antes de cerrar. */

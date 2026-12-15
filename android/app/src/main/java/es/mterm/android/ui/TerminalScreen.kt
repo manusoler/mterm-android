@@ -315,6 +315,9 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         )
     }
 
+    // Lo subido se pega como texto normal: su ruta, en una sola línea.
+    val startUpload = rememberUpload(session) { path -> session.input(KeyEncoder.paste(path, view.snapshot?.bracketedPaste == true)) }
+
     BoxWithConstraints(Modifier.fillMaxSize().background(MtermColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
         // Con poco alto (en horizontal con el teclado abierto) no caben la barra, las pestañas
         // y la fila de teclas extra: se deja solo esta para que quede sitio a la terminal.
@@ -527,6 +530,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 showPalette = false
                 when {
                     e.command == "paste" -> paste()
+                    e.command == "upload" -> startUpload()
                     e.command == "copy" -> copyToClipboard(context, "pantalla", session.screenText(), sensitive = true)
                     e.command == "select" -> showText = session.screenText()
                     e.command == "font+" -> app.settings.setFontSize(fontSize + 1)
@@ -799,6 +803,7 @@ private val PALETTE = listOf(
     PaletteEntry("Seleccionar texto…", "select", mtermOnly = false, group = "Texto"),
     PaletteEntry("Letra más grande", "font+", mtermOnly = false, group = "Texto"),
     PaletteEntry("Letra más pequeña", "font-", mtermOnly = false, group = "Texto"),
+    PaletteEntry("Subir fichero…", "upload", mtermOnly = false, group = "Ficheros"),
     PaletteEntry("Agente que te necesita", "agent.attention", group = "Agentes"),
     PaletteEntry("Lanzar agente…", "agent.launch", "Perfil y petición", "Por ejemplo: claude arregla los tests\nCon --worktree=nombre, en un worktree aparte.", group = "Agentes"),
     PaletteEntry("Nueva pestaña", "tab.new", group = "Pestañas"),

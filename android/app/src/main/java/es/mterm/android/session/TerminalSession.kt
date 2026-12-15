@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -242,6 +243,79 @@ class TerminalSession(
 
     fun screenText(): String = conn?.let { runCatching { it.text(0) }.getOrNull() } ?: ""
 
+    // ── Subir un fichero ──
+    // Va por un canal propio de la conexión SSH del servidor, no por el de la terminal: sirve
+    // igual en una sesión de mterm que en un shell, y sigue aunque la terminal se reconecte.
+
+    /** Un fichero del móvil y dónde dejarlo en el servidor. */
+    data class UploadRequest(val uri: android.net.Uri, val name: String, val dir: String, val size: Long?)
+
+    sealed interface UploadState {
+        data class Running(val name: String, val sent: Long, val total: Long?) : UploadState
+        data class Done(val path: String) : UploadState
+        /** Ya hay un fichero con ese nombre: preguntar antes de sustituirlo. */
+        data class Exists(val request: UploadRequest) : UploadState
+        data class Failed(val message: String) : UploadState
+    }
+
+    private val _upload = MutableStateFlow<UploadState?>(null)
+    val upload: StateFlow<UploadState?> = _upload
+    private var uploadJob: Job? = null
+
+    /** Carpeta en la que está el pane que se ve (`null`: no se sabe). Puede tardar: pregunta al daemon. */
+    suspend fun cwd(): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        conn?.let { c -> runCatching { c.cwd() }.getOrNull() }
+    }
+
+    fun startUpload(resolver: android.content.ContentResolver, req: UploadRequest, overwrite: Boolean = false) {
+        if (uploadJob?.isActive == true || closed) return
+        _upload.value = UploadState.Running(req.name, 0, req.size)
+        // Mientras dure, la app cuenta como en primer plano: salir de ella no corta la subida.
+        es.mterm.android.service.UploadService.acquire(es.mterm.android.MtermApp.instance)
+        uploadJob = scope.launch {
+            // Que la conexión no se cierre por «nadie la usa» con la app en segundo plano.
+            connections.hold(server.id)
+            try {
+                val remote = connections.get(server)
+                val input = resolver.openInputStream(req.uri) ?: throw java.io.IOException("no se pudo abrir el fichero")
+                input.use {
+                    val up = remote.upload(req.dir, req.name, overwrite)
+                    // Cerrarla sin haber terminado (error, cancelar) borra lo subido.
+                    up.use {
+                        val buf = ByteArray(UPLOAD_CHUNK)
+                        var sent = 0L
+                        while (true) {
+                            if (!isActive) throw CancellationException()
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            up.write(buf, n)
+                            sent += n
+                            _upload.value = UploadState.Running(req.name, sent, req.size)
+                        }
+                        if (!isActive) throw CancellationException()
+                        _upload.value = UploadState.Done(up.finish())
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: MtermException) {
+                _upload.value = if (e.kind == "exists") UploadState.Exists(req) else UploadState.Failed(e.message ?: e.kind)
+            } catch (e: Exception) {
+                _upload.value = UploadState.Failed(e.message ?: e.toString())
+            } finally {
+                connections.release(server.id)
+                es.mterm.android.service.UploadService.release()
+            }
+        }
+    }
+
+    /** Cancela la subida en marcha (lo subido se borra del servidor) o cierra su resultado. */
+    fun dismissUpload() {
+        uploadJob?.cancel()
+        _upload.value = null
+    }
+
     /** Se desconecta; con mterm la sesión sigue viva en el servidor. */
     fun close() {
         if (closed) return
@@ -455,6 +529,8 @@ class TerminalSession(
         private const val PAUSE_AFTER_MS = 60_000L
         /** Como mucho cuatro cambios de título por segundo (ver [setTitlesThrottled]). */
         private const val TITLE_MS = 250L
+        /** Trozo de una subida: cada uno es un cruce JNI y un paso de la barra de progreso. */
+        private const val UPLOAD_CHUNK = 64 * 1024
         private val closing = java.util.concurrent.CopyOnWriteArrayList<CompletableDeferred<Unit>>()
 
         /** Espera (hasta [ms]) a que las terminales que se acaban de cerrar suelten el daemon. */

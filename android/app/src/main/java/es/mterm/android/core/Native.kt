@@ -47,12 +47,19 @@ object Native {
     @JvmStatic external fun attach(h: Long, session: String, cols: Int, rows: Int): Long
     @JvmStatic external fun openShell(h: Long, cols: Int, rows: Int): Long
 
+    @JvmStatic external fun uploadStart(h: Long, dir: String, name: String, overwrite: Boolean): Long
+    @JvmStatic external fun uploadPath(h: Long): String?
+    @JvmStatic external fun uploadWrite(h: Long, data: ByteArray, len: Int)
+    @JvmStatic external fun uploadFinish(h: Long): String
+    @JvmStatic external fun uploadClose(h: Long)
+
     @JvmStatic external fun connInput(h: Long, data: ByteArray)
     @JvmStatic external fun connResize(h: Long, cols: Int, rows: Int)
     @JvmStatic external fun connSetActive(h: Long, active: Boolean)
     @JvmStatic external fun connCommand(h: Long, text: String): Boolean
     @JvmStatic external fun connIsShell(h: Long): Boolean
     @JvmStatic external fun connHost(h: Long): String?
+    @JvmStatic external fun connCwd(h: Long): String?
     @JvmStatic external fun connPoll(h: Long, timeoutMs: Int): String?
     @JvmStatic external fun connWake(h: Long)
     @JvmStatic external fun connSnapshot(h: Long, pane: Int): IntArray?
@@ -63,7 +70,7 @@ object Native {
     @JvmStatic external fun preview(data: ByteArray, cols: Int, rows: Int): IntArray
 }
 
-/** Error del núcleo. [kind]: `hostkey-unknown`, `hostkey-changed`, `auth`, `unsupported` o `error`. */
+/** Error del núcleo. [kind]: `hostkey-unknown`, `hostkey-changed`, `auth`, `unsupported`, `exists` o `error`. */
 class MtermException(raw: String) : Exception(raw.substringAfter('\n')) {
     val kind: String = raw.substringBefore('\n')
 }
