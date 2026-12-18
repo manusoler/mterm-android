@@ -54,6 +54,12 @@ No abre terminales locales (ADR 0001).
   reparten la pantalla y se elige uno con chips numerados.
 - **Teclado**: IME de Android + fila de teclas extra (Esc, Tab, Ctrl, Alt, flechas, `|`, `~`, `/`)
   y atajos de mterm (prefijo `Ctrl+a`) en una paleta táctil.
+- **Dictado**: «Dictar» (fila de teclas extra y «⋮») abre un cuadro de texto normal que escucha con
+  el `SpeechRecognizer` del móvil (permiso de micrófono, pedido la primera vez) o con el micrófono
+  del teclado. Lo dictado se repasa y se escribe en el pane como pegado (en una línea si el programa
+  no pidió corchetes) y, con «Enviar», un Intro 150 ms después: Claude Code toma un Intro pegado al
+  texto como parte de lo pegado. En la propia terminal no hay dictado: el teclado va como contraseña
+  visible y sin aprender, y así Gboard no ofrece su micrófono.
 - **Avisos de agentes**: un servicio en primer plano opcional, activable por servidor, lanza una
   notificación cuando un agente pasa a `NeedsInput` o termina con error. Tocarla abre la sesión con ese
   pane enfocado. Con `watch-agents`, el servicio tiene un canal `WatchAgents` abierto y el daemon le
