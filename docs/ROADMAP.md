@@ -28,7 +28,7 @@
 - [x] Scroll del historial con el dedo (`Command::Scroll`), pellizco para el tamaño de letra, búsqueda, copiar texto.
 - [x] Paleta de comandos de mterm (nueva pestaña, split, lanzar agente…).
 - [x] Panel de agentes por servidor; notificación cuando uno te necesita (servicio en primer plano opcional, por servidor). No avisa del pane que ya tienes delante.
-- [x] Dictar por voz («Dictar»): se repasa lo dictado y se escribe en el pane, con o sin Intro. Probado en un móvil de verdad (18-12-2026): lo dictado llega a Claude Code.
+- [x] Dictar por voz («Dictar»): se repasa lo dictado y se escribe en el pane, con o sin Intro. Probado en un móvil de verdad (18-12-2026): lo dictado llega a Claude Code y «Enviar» lo envía solo.
 
 ## A3 · Ficheros
 
