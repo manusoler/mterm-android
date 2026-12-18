@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.foundation.layout.heightIn
@@ -315,6 +316,26 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
         )
     }
 
+    // «Dictar»: lo dictado se escribe como pegado (entre corchetes si el programa los pidió, y
+    // sin ellos en una sola línea: un salto no puede ejecutar nada) y el Intro va aparte, un
+    // momento después: Claude Code toma un Intro pegado al texto como parte de lo pegado.
+    var dictating by remember { mutableStateOf(false) }
+    if (dictating) DictateDialog(
+        onSend = { text, enter ->
+            dictating = false
+            val bracketed = view.snapshot?.bracketedPaste == true
+            val line = if (bracketed) text else text.replace(Regex("\\s*[\r\n]+\\s*"), " ")
+            if ((view.snapshot?.scrollOffset ?: 0) > 0) session.command("view.bottom")
+            if (line.isNotEmpty()) session.input(KeyEncoder.paste(line, bracketed))
+            if (enter) scope.launch {
+                kotlinx.coroutines.delay(150)
+                session.input(KeyEncoder.key(Key.ENTER))
+            }
+            view.post { view.showKeyboard() }
+        },
+        onCancel = { dictating = false; view.post { view.showKeyboard() } },
+    )
+
     // Lo subido se pega como texto normal: su ruta, en una sola línea.
     val startUpload = rememberUpload(session) { path -> session.input(KeyEncoder.paste(path, view.snapshot?.bracketedPaste == true)) }
 
@@ -479,6 +500,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
             }
             if (!ended) ExtraKeys(
                 mods, onKey = { view.sendKey(it) }, onText = { session.input(KeyEncoder.text(it, mods.take())) }, onPaste = ::paste,
+                onDictate = { dictating = true },
                 onMenu = if (compact) ({ showPalette = true }) else null,
                 waiting = if (compact) waiting else 0, onAttention = { session.command("agent.attention") },
             )
@@ -531,6 +553,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 when {
                     e.command == "paste" -> paste()
                     e.command == "upload" -> startUpload()
+                    e.command == "dictate" -> dictating = true
                     e.command == "copy" -> copyToClipboard(context, "pantalla", session.screenText(), sensitive = true)
                     e.command == "select" -> showText = session.screenText()
                     e.command == "font+" -> app.settings.setFontSize(fontSize + 1)
@@ -684,6 +707,7 @@ private fun ExtraKeys(
     onKey: (Key) -> Unit,
     onText: (String) -> Unit,
     onPaste: () -> Unit,
+    onDictate: () -> Unit,
     onMenu: (() -> Unit)? = null,
     waiting: Int = 0,
     onAttention: () -> Unit = {},
@@ -728,6 +752,8 @@ private fun ExtraKeys(
         Row(Modifier.horizontalScroll(rememberScrollState()).height(IntrinsicSize.Min).padding(2.dp)) {
             onMenu?.let { K("⋮", desc = "Comandos", onClick = it) }
             if (waiting > 0) K("⚠$waiting", desc = needYou(waiting), onClick = onAttention)
+            // Al principio, a mano: es para dictarle a un agente, sin buscar la tecla.
+            K("Dictar", icon = Icons.Default.Mic, desc = "Dictar", onClick = onDictate)
             K("Esc") { onKey(Key.ESC) }
             K("Ctrl", mods.ctrl, mod = true, onLong = { mods.ctrl = if (mods.ctrl == 2) 0 else 2 }) { mods.ctrl = if (mods.ctrl == 0) 1 else 0 }
             K("Alt", mods.alt, mod = true, onLong = { mods.alt = if (mods.alt == 2) 0 else 2 }) { mods.alt = if (mods.alt == 0) 1 else 0 }
@@ -799,6 +825,7 @@ private const val MAX_CLIPBOARD_B64 = 1_400_000
 
 private val PALETTE = listOf(
     PaletteEntry("Pegar", "paste", mtermOnly = false, group = "Texto"),
+    PaletteEntry("Dictar…", "dictate", mtermOnly = false, group = "Texto"),
     PaletteEntry("Copiar toda la pantalla", "copy", mtermOnly = false, group = "Texto"),
     PaletteEntry("Seleccionar texto…", "select", mtermOnly = false, group = "Texto"),
     PaletteEntry("Letra más grande", "font+", mtermOnly = false, group = "Texto"),
