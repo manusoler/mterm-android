@@ -148,8 +148,15 @@ def publicar(sitio, base, cabeceras, subir):
         subir(publicada)
         print(f'{sitio}: publicada la versión {etiqueta} con la APK.')
 
-forja = f'{os.environ["FORJA_API"].rstrip("/")}/repos/{os.environ["REPO"]}'
 cabeceras_forja = {'Authorization': 'token ' + os.environ['FORJA_TOKEN']}
+# Si la dirección del remoto redirige a otra, se usa la definitiva: una redirección
+# convertiría las peticiones de escritura en lecturas.
+forja = f'{os.environ["FORJA_API"].rstrip("/")}/repos/{os.environ["REPO"]}'
+try:
+    with urllib.request.urlopen(urllib.request.Request(forja, headers={'User-Agent': 'publicar', **cabeceras_forja}), timeout=60) as respuesta:
+        forja = respuesta.geturl().rstrip('/')
+except urllib.error.HTTPError as error:
+    sys.exit(f'La forja no da acceso al repositorio ({forja}): HTTP {error.code}')
 def subir_forja(v):
     limite = uuid.uuid4().hex
     cuerpo = (f'--{limite}\r\nContent-Disposition: form-data; name="attachment"; filename="{nombre}"\r\n'
