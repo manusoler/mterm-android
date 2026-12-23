@@ -139,11 +139,12 @@ Descarga la APK de la [última versión publicada](../../releases/latest) e inst
 móvil, o con `adb`:
 
 ```sh
-adb install -r app-release.apk
+adb install -r mterm-android.apk
 ```
 
-> La APK release va firmada con la clave de depuración: basta para instalarla en tu móvil, no
-> para publicarla.
+> Las versiones publicadas van firmadas con la clave del proyecto. Si tenías instalada una APK
+> compilada a mano (firmada con la clave de depuración), desinstálala antes: Android no admite
+> como actualización una APK firmada con otra clave.
 
 ### Requisitos
 
@@ -251,6 +252,33 @@ La release solo lleva el núcleo para arm64 (los móviles); la de depuración, t
 para el emulador. Para probar la release en el emulador:
 `./gradlew assembleRelease -Pmterm.x86_64=true`.
 
+Sin más ajustes, la release se firma con la clave de depuración del equipo, que basta para
+instalarla en tu móvil.
+
+### Publicar una versión
+
+`scripts/publicar.sh` publica desde tu equipo: ejecuta las pruebas (`cargo test --workspace` y
+las unitarias de la app), compila la release, la firma con la clave del proyecto y crea la
+versión en la forja con la APK (`mterm-android.apk`) y la lista de cambios, que sale de los
+mensajes de commit desde la etiqueta anterior.
+
+```sh
+scripts/publicar.sh clave     # una sola vez: crea la clave de firma en .firma/ y anota su huella
+scripts/publicar.sh ensayo    # prueba, compila y firma, sin etiquetar ni publicar
+scripts/publicar.sh v0.2.0    # etiqueta, sube y publica la versión 0.2.0
+```
+
+- La clave vive en `.firma/`, que git ignora. **Guarda una copia en un sitio seguro y no la
+  subas a ningún sitio**: sin ella no se pueden publicar actualizaciones de las instalaciones
+  existentes. Su huella pública está en `scripts/firma.sha256`, y el script se niega a publicar
+  una APK firmada con otra clave.
+- Antes de publicar, sube `versionCode` y `versionName` en `android/app/build.gradle.kts` y haz
+  commit: la etiqueta debe coincidir con `versionName`.
+- Hace falta un token de la forja con permiso de escritura sobre el repositorio, en la variable
+  `FORJA_TOKEN` o en el fichero `~/.config/publicar/forja-token`.
+- Con `ESPEJO_GITHUB_REPO` (`usuario/repositorio`) y `ESPEJO_GITHUB_TOKEN`, la misma versión se
+  repite en GitHub.
+
 ### Otros comandos
 
 ```sh
@@ -280,6 +308,7 @@ source scripts/android-env.sh && cargo ndk -t arm64-v8a build --release   # solo
 | `bins/probe` | `mterm-probe`, el núcleo desde el PC |
 | `android/` | La app: Kotlin + Jetpack Compose (`es.mterm.android`) |
 | `scripts/android-env.sh` | Entorno para compilar para Android |
+| `scripts/publicar.sh`, `scripts/firma.sha256` | Publicación de versiones y huella pública de la clave de firma |
 | `docs/` | [Diseño](docs/DESIGN.md), [plan](docs/ROADMAP.md) y [decisiones](docs/adr/) |
 
 Quien vaya a tocar el código, que lea antes [AGENTS.md](AGENTS.md) y

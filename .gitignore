@@ -7,3 +7,5 @@ android/local.properties
 android/app/src/main/jniLibs/
 *.apk
 *.aab
+# Clave de firma de la APK (privada)
+/.firma/

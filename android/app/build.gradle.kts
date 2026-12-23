@@ -24,6 +24,19 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    signingConfigs {
+        // La clave propia llega solo por el entorno (scripts/publicar.sh), nunca escrita en el
+        // proyecto. Sin ella la release se firma con la de depuración, para poder instalarla.
+        System.getenv("MTERM_KEYSTORE")?.let { ruta ->
+            create("propia") {
+                storeFile = file(ruta)
+                storePassword = System.getenv("MTERM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MTERM_KEY_ALIAS") ?: "mterm"
+                keyPassword = System.getenv("MTERM_KEY_PASSWORD") ?: System.getenv("MTERM_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             ndk { abiFilters += "x86_64" }
@@ -33,8 +46,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Firma de depuración mientras no haya una clave propia: la APK se puede instalar.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("propia") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
