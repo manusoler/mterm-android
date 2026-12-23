@@ -284,3 +284,7 @@ source scripts/android-env.sh && cargo ndk -t arm64-v8a build --release   # solo
 
 Quien vaya a tocar el código, que lea antes [AGENTS.md](AGENTS.md) y
 [docs/DESIGN.md](docs/DESIGN.md).
+
+## Licencia
+
+mterm-android se distribuye bajo la licencia **MIT**: consulta [LICENSE](LICENSE).
