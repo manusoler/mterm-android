@@ -6,6 +6,7 @@
 //! que del emulador local de un shell.
 
 use protocol::replica::Replica;
+use unicode_width::UnicodeWidthStr;
 use vt::{Attrs, Cell, CellFlags, Color, Modes, Style, Terminal};
 
 pub type Rgb = [u8; 3];
@@ -232,11 +233,169 @@ impl Snapshot {
         out.trim_end().to_string()
     }
 
+    /// Como [`Snapshot::text`], uniendo además las líneas que partió el propio agente.
+    ///
+    /// Claude Code y compañía ajustan el texto ellos mismos y pintan cada trozo en su fila: para
+    /// la terminal son saltos de verdad, y un comando largo se copiaba en varias líneas. No queda
+    /// marca de ello; se deduce de que la primera palabra de una fila no cabía en la anterior.
+    pub fn text_unwrapped(&self) -> String {
+        let mut out = String::new();
+        let mut block = Block::Unknown;
+        let mut prev: Option<RowShape> = None;
+        // Margen del bloque (o del elemento de lista), al que vuelve el agente al partir, y
+        // sangría con la que empezó la línea que se está uniendo.
+        let (mut base, mut lead) = (BLOCK_COL, 0);
+        for r in 0..self.rows {
+            let row = self.row_shape(r);
+            if let Some(b) = row.block {
+                block = b;
+            } else if block == Block::Output && !row.text.is_empty() && row.indent < OUTPUT_COL {
+                block = Block::Agent;
+            }
+            let wrapped = self.wrapped.get(r as usize).copied().unwrap_or(false);
+            let before_wrapped = r > 0 && self.wrapped.get(r as usize - 1).copied().unwrap_or(false);
+            let glue = match &prev {
+                Some(p) if !wrapped && !before_wrapped && row.block.is_none() => p.continues_in(&row, self.cols as usize, block, base, lead),
+                _ => None,
+            };
+            match glue {
+                Some(sep) => {
+                    out.push_str(sep);
+                    out.push_str(row.text.trim_start());
+                }
+                None => {
+                    if row.block.is_some() || row.item {
+                        base = row.col;
+                    } else if !row.text.is_empty() && row.indent < base {
+                        base = BLOCK_COL;
+                    }
+                    lead = row.col;
+                    if r > 0 && !before_wrapped {
+                        out.push('\n');
+                    }
+                    if wrapped {
+                        let start = r as usize * self.cols as usize;
+                        out.extend(self.chars[start..start + self.cols as usize].iter().filter(|&&c| c != 0).filter_map(|&c| char::from_u32(c)));
+                    } else {
+                        out.push_str(&row.text);
+                    }
+                }
+            }
+            prev = (!wrapped).then_some(row);
+        }
+        out.trim_end().to_string()
+    }
+
+    fn row_shape(&self, row: u16) -> RowShape {
+        let start = row as usize * self.cols as usize;
+        let cells = &self.chars[start..start + self.cols as usize];
+        let blank = |c: &u32| *c == ' ' as u32;
+        let indent = cells.iter().position(|c| !blank(c)).unwrap_or(0);
+        let end = cells.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
+        let at = |i: usize| cells.get(i).and_then(|&c| char::from_u32(c)).filter(|&c| c != '\u{a0}').unwrap_or(' ');
+        let skip = |from: usize| (from..end).find(|&i| at(i) != ' ').unwrap_or(end);
+        let first = at(indent);
+        let block = match first {
+            _ if end == 0 => None,
+            '⎿' => Some(Block::Output),
+            _ if indent > 0 => None,
+            '❯' | '›' if at(1) == ' ' => Some(Block::User),
+            '●' | '⏺' | '•' | '✦' if at(1) == ' ' => Some(Block::Agent),
+            _ => Some(Block::Other),
+        };
+        let mut col = if matches!(block, Some(Block::User | Block::Agent)) { skip(indent + 1) } else { indent };
+        // Elemento de lista («- », «1. »): sus continuaciones van alineadas con el texto.
+        let digits = (col..end).take_while(|&i| at(i).is_ascii_digit()).count();
+        let bullet = match at(col) {
+            '-' | '*' | '•' | '◦' | '+' => 1,
+            _ if digits > 0 && matches!(at(col + digits), '.' | ')') => digits + 1,
+            _ => 0,
+        };
+        let item = bullet > 0 && at(col + bullet) == ' ';
+        if item {
+            col = skip(col + bullet);
+        }
+        // Una línea nueva seguro: elemento de lista, comentario o título, o recuadro.
+        let own_line = item || (first == '#' && matches!(at(indent + 1), ' ' | '#')) || is_box(first);
+        RowShape { text: self.row_text(row), indent, col, end, block, item, own_line, boxed: is_box(first) }
+    }
+
     /// Texto de una fila (tests, accesibilidad, copiar).
     pub fn row_text(&self, row: u16) -> String {
         let start = row as usize * self.cols as usize;
         let text: String = self.chars[start..start + self.cols as usize].iter().filter(|&&c| c != 0).filter_map(|&c| char::from_u32(c)).collect();
         text.trim_end().to_string()
+    }
+}
+
+/// De quién es el texto de una fila, según la marca de la primera columna que tiene encima.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Block {
+    /// Aún no se ha visto ninguna: el bloque empieza más arriba de la pantalla.
+    Unknown,
+    /// Respuesta del agente: ajustada al ancho entero.
+    Agent,
+    /// Lo que escribió el usuario: con uno o dos huecos a la derecha.
+    User,
+    /// Salida de una herramienta («⎿»): sus líneas son las que son.
+    Output,
+    /// Cualquier otra cosa (un shell, un fichero…): no se toca.
+    Other,
+}
+
+/// Columna del texto de un bloque, tras la marca («● texto»).
+const BLOCK_COL: usize = 2;
+/// Columna del texto de una salida de herramienta («  ⎿  texto»).
+const OUTPUT_COL: usize = 5;
+
+/// Una fila, para saber si sigue en la siguiente. En columnas, no en caracteres.
+struct RowShape {
+    text: String,
+    indent: usize,
+    /// Donde empieza el texto, tras la marca del agente o de la lista.
+    col: usize,
+    end: usize,
+    block: Option<Block>,
+    item: bool,
+    own_line: bool,
+    boxed: bool,
+}
+
+fn is_box(c: char) -> bool {
+    ('\u{2500}'..='\u{259f}').contains(&c)
+}
+
+impl RowShape {
+    /// Si `next` es la continuación de esta fila, lo que va entre las dos: un espacio, o nada
+    /// si se partió una palabra que no cabía entera en una fila.
+    fn continues_in(&self, next: &RowShape, cols: usize, block: Block, base: usize, lead: usize) -> Option<&'static str> {
+        let limit = match block {
+            Block::Agent | Block::Unknown => cols,
+            Block::User => cols.saturating_sub(1),
+            Block::Output | Block::Other => return None,
+        };
+        // Al partir se vuelve al margen aunque la línea estuviera sangrada: dos filas con la
+        // misma sangría son dos líneas de código.
+        let aligned = next.indent == base && base >= BLOCK_COL && self.col >= base;
+        // `\` al final: el comando ya venía partido así, y así vale.
+        if self.text.is_empty() || next.text.is_empty() || !aligned || self.boxed || next.own_line || self.text.ends_with('\\') {
+            return None;
+        }
+        let word = next.text.split_whitespace().next().unwrap_or("");
+        let closes = matches!(word, "done" | "fi" | "esac" | "else" | "elif") || word.starts_with(['}', ')', ']']);
+        if lead > base && closes {
+            return None;
+        }
+        let (head, tail) = (word.width(), self.text.split_whitespace().next_back().map_or(0, |w| w.width()));
+        // Una opción o un operador (`|`, `&&`, `\`) empieza palabra: no es el resto de otra.
+        let starts_word = word.starts_with("--") || !word.contains(|c: char| c.is_alphanumeric());
+        // En lo que escribe el usuario, una palabra empezada a media fila se corta a veces un
+        // hueco antes.
+        let full = self.end >= limit || (block == Block::User && self.end + 1 == limit && self.end - tail > base);
+        if full && !starts_word && tail + head > limit.saturating_sub(base) {
+            return Some("");
+        }
+        (self.end + 1 + head > limit).then_some(" ")
     }
 }
 
@@ -272,6 +431,107 @@ mod tests {
         let s = Snapshot::from_terminal(&Theme::default(), &t);
         assert_eq!((s.row_text(0), s.row_text(1)), ("abc ef".to_string(), " ghi".to_string()));
         assert_eq!(s.text(), "abc ef ghi\nxy");
+    }
+
+    fn unwrapped(cols: usize, lines: &[&str]) -> String {
+        let mut t = Terminal::new(cols, lines.len());
+        t.feed(lines.join("\r\n").as_bytes());
+        Snapshot::from_terminal(&Theme::default(), &t).text_unwrapped()
+    }
+
+    /// Pantallas de Claude Code 2.1.358 en 45 columnas.
+    #[test]
+    fn copiar_une_lo_que_partio_el_agente() {
+        let got = unwrapped(45, &[
+            "● Esta es una frase de prueba de cuarenta",
+            "  palabras escrita solo para comprobar que el",
+            "  formato de respuesta se mantiene",
+            "",
+            "  docker run --rm -it --name prueba -v",
+            "  /home/usuario/proyectos/datos:/datos -e",
+            "  MODO=produccion",
+            "  registro.example.com/equipo/imagen:latest",
+            "  --verbose",
+            "  ls -la",
+            "",
+            "  curl -fsSL",
+            "  https://example.com/una/ruta/muy/larga/que/",
+            "  no/cabe/en/una/linea/de/movil/instalar.sh |",
+            "  sh",
+            "",
+            "  - Este primer punto de la lista tiene",
+            "    exactamente veinte palabras para cumplir",
+            "    con todo.",
+            "  - Tres palabras aquí.",
+        ]);
+        assert_eq!(got, "● Esta es una frase de prueba de cuarenta palabras escrita solo para comprobar que el formato de respuesta se mantiene\n\n  \
+            docker run --rm -it --name prueba -v /home/usuario/proyectos/datos:/datos -e MODO=produccion registro.example.com/equipo/imagen:latest --verbose\n  \
+            ls -la\n\n  \
+            curl -fsSL https://example.com/una/ruta/muy/larga/que/no/cabe/en/una/linea/de/movil/instalar.sh | sh\n\n  \
+            - Este primer punto de la lista tiene exactamente veinte palabras para cumplir con todo.\n  \
+            - Tres palabras aquí.");
+        // Lo que escribió el usuario deja un hueco a la derecha.
+        let got = unwrapped(45, &[
+            "❯ con curl -fsSL",
+            "  https://example.com/una/ruta/muy/larga/que",
+            "  /no/cabe/en/una/linea/de/movil/instalar.sh",
+            "  | sh; luego una lista con dos puntos, el",
+            "  primero",
+        ]);
+        assert_eq!(got, "❯ con curl -fsSL https://example.com/una/ruta/muy/larga/que/no/cabe/en/una/linea/de/movil/instalar.sh | sh; luego una lista con dos puntos, el primero");
+    }
+
+    /// Un comando con `\\` y argumentos sangrados: lo partido vuelve al margen del bloque.
+    #[test]
+    fn copiar_une_los_argumentos_sangrados() {
+        let got = unwrapped(40, &[
+            "● docker run \\",
+            "    --name prueba \\",
+            "    -v /home/usuario/proyectos/datos/com",
+            "  partidos:/datos \\",
+            "    imagen:latest",
+            "",
+            "  for archivo in \"$ORIGEN\"/*; do",
+            "    rsync -avz --delete --partial",
+            "  --exclude='*.tmp' --exclude='.cache/'",
+            "  \\",
+            "      --log-file=/home/usuario/registros",
+            "  /rsync.log \\",
+            "      \"$archivo\" usuario@servidor-remoto",
+            "  :/srv/respaldos/destino/aqui/mismo/ya",
+            "  done",
+        ]);
+        assert_eq!(got, [
+            "● docker run \\",
+            "    --name prueba \\",
+            "    -v /home/usuario/proyectos/datos/compartidos:/datos \\",
+            "    imagen:latest",
+            "",
+            "  for archivo in \"$ORIGEN\"/*; do",
+            "    rsync -avz --delete --partial --exclude='*.tmp' --exclude='.cache/' \\",
+            "      --log-file=/home/usuario/registros/rsync.log \\",
+            "      \"$archivo\" usuario@servidor-remoto:/srv/respaldos/destino/aqui/mismo/ya",
+            "  done",
+        ].join("\n"));
+    }
+
+    #[test]
+    fn copiar_no_une_lo_que_ya_eran_lineas() {
+        for lines in [
+            // Código, listas y un comando partido a propósito.
+            &["● def f(a, b):", "      r = a + b", "      return r", "", "  docker compose up \\", "  --build-largo", "  - uno dos tres cua", "  - cinco"][..],
+            // Tablas y la salida de una herramienta.
+            &["● Tabla:", "  │ uno    │ dos   │", "  │ tres   │ cuatr │", "  ⎿  una linea entera", "     otra linea mas"],
+            // Sin agente: un fichero cualquiera.
+            &["$ cat fichero.txt ab", "  una linea bastante", "  larguisima y otra"],
+        ] {
+            assert_eq!(unwrapped(21, lines), lines.join("\n"));
+        }
+        // El autowrap de la terminal se sigue uniendo como en `text`.
+        assert_eq!(unwrapped(6, &["abc ef ghi", "xy"]).lines().last(), Some("xy"));
+        let mut t = Terminal::new(6, 4);
+        t.feed(b"abc ef ghi\r\nxy");
+        assert_eq!(Snapshot::from_terminal(&Theme::default(), &t).text_unwrapped(), "abc ef ghi\nxy");
     }
 
     #[test]

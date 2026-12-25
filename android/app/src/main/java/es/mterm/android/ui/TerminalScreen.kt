@@ -166,7 +166,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
     }
     var showPalette by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
-    var showText by remember { mutableStateOf<String?>(null) }
+    var showText by remember { mutableStateOf<ScreenText?>(null) }
     var prompt by remember { mutableStateOf<PaletteEntry?>(null) }
     // Texto con el que arranca el diálogo (al renombrar, el nombre actual de la pestaña).
     var promptInitial by remember { mutableStateOf("") }
@@ -515,13 +515,15 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 Column {
                     TextButton(onClick = { showMenu = false; paste() }) { Text("Pegar") }
                     TextButton(onClick = { showMenu = false; copyToClipboard(context, "pantalla", session.screenText(), sensitive = true) }) { Text("Copiar toda la pantalla") }
-                    TextButton(onClick = { showMenu = false; showText = session.screenText() }) { Text("Seleccionar texto…") }
+                    TextButton(onClick = { showMenu = false; showText = session.selectableText() }) { Text("Seleccionar texto…") }
                 }
             },
             confirmButton = { TextButton(onClick = { showMenu = false }) { Text("Cancelar") } },
         )
     }
-    showText?.let { text ->
+    showText?.let { screen ->
+        var unwrap by remember(screen) { mutableStateOf(true) }
+        val text = if (unwrap) screen.unwrapped else screen.raw
         AlertDialog(
             onDismissRequest = { showText = null },
             // Casi todo el ancho: con el de serie (280 dp) casi ninguna línea de la terminal
@@ -535,9 +537,13 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                 // error, la respuesta de un agente), y sin las filas vacías de debajo del prompt.
                 val vertical = rememberScrollState()
                 LaunchedEffect(vertical.maxValue) { vertical.scrollTo(vertical.maxValue) }
-                SensitiveClipboard {
-                    SelectionContainer(Modifier.verticalScroll(vertical).horizontalScroll(rememberScrollState())) {
-                        Text(text.trimEnd(), fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MtermColors.fg, softWrap = false)
+                Column {
+                    // Unir es una deducción: si se equivoca, aquí está la pantalla tal cual.
+                    if (screen.unwrapped != screen.raw) SwitchRow("Unir líneas partidas", null, unwrap) { unwrap = it }
+                    SensitiveClipboard {
+                        SelectionContainer(Modifier.verticalScroll(vertical).horizontalScroll(rememberScrollState())) {
+                            Text(text.trimEnd(), fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MtermColors.fg, softWrap = false)
+                        }
                     }
                 }
             },
@@ -555,7 +561,7 @@ fun TerminalScreen(nav: Nav, session: TerminalSession) {
                     e.command == "upload" -> startUpload()
                     e.command == "dictate" -> dictating = true
                     e.command == "copy" -> copyToClipboard(context, "pantalla", session.screenText(), sensitive = true)
-                    e.command == "select" -> showText = session.screenText()
+                    e.command == "select" -> showText = session.selectableText()
                     e.command == "font+" -> app.settings.setFontSize(fontSize + 1)
                     e.command == "font-" -> app.settings.setFontSize(fontSize - 1)
                     e.argLabel != null -> {
@@ -788,6 +794,11 @@ private data class PaletteEntry(
     /** Grupo con el que sale en la paleta (subtítulo y separador). */
     val group: String = "",
 )
+
+/** La pantalla para seleccionar: con las líneas que partió el agente unidas, y tal cual. */
+private data class ScreenText(val unwrapped: String, val raw: String)
+
+private fun TerminalSession.selectableText() = ScreenText(screenText(), screenText(unwrap = false))
 
 /** ¿Copiar lo que manda un programa? Con una muestra de lo que se copiaría. */
 @Composable

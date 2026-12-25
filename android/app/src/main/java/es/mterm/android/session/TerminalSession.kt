@@ -241,7 +241,8 @@ class TerminalSession(
 
     fun snapshot(): Snapshot? = conn?.let { runCatching { it.snapshot(0) }.getOrNull() }
 
-    fun screenText(): String = conn?.let { runCatching { it.text(0) }.getOrNull() } ?: ""
+    /** Texto de la pantalla; con [unwrap], sin los saltos con que el agente ajusta sus líneas. */
+    fun screenText(unwrap: Boolean = true): String = conn?.let { runCatching { it.text(0, unwrap) }.getOrNull() } ?: ""
 
     // ── Subir un fichero ──
     // Va por un canal propio de la conexión SSH del servidor, no por el de la terminal: sirve

@@ -72,6 +72,10 @@ Si el servidor no tiene mterm, la app abre un shell SSH normal.
 | Mantener pulsada una pestaña | Renombrarla |
 | Tocar «↓ Abajo» | Vuelve al final del historial (también al escribir) |
 
+Al copiar se unen las líneas que un agente (Claude Code…) partió para que cupieran en la
+pantalla: un comando largo se copia en una sola línea. En «Seleccionar texto…», el interruptor
+«Unir líneas partidas» enseña la pantalla tal cual.
+
 ### Fila de teclas extra
 
 Va encima del teclado y se desplaza de lado:

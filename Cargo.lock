@@ -731,6 +731,7 @@ dependencies = [
  "rand",
  "russh",
  "tokio",
+ "unicode-width",
  "vt",
 ]
 

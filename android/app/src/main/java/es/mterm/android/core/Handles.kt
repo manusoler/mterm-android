@@ -85,7 +85,7 @@ class Conn(h: Long) : Handle(h) {
     fun command(text: String): Boolean = with { Native.connCommand(it, text) }
     fun poll(timeoutMs: Int): String? = with { Native.connPoll(it, timeoutMs) }
     fun snapshot(pane: Int = 0): Snapshot? = with { Native.connSnapshot(it, pane) }?.let(::Snapshot)
-    fun text(pane: Int = 0): String = with { Native.connText(it, pane) }
+    fun text(pane: Int = 0, unwrap: Boolean = true): String = with { Native.connText(it, pane, unwrap) }
     /** Carpeta en la que está el pane que se ve, si se sabe. Puede preguntar al daemon: bloquea. */
     fun cwd(): String? = with { Native.connCwd(it) }
     override fun free(h: Long) = Native.connClose(h)

@@ -8,6 +8,7 @@ anyhow = "1.0.105"
 # Mismo protocolo y misma emulación VT que mterm (repositorio hermano).
 protocol = { path = "../../../mterm/crates/protocol", features = ["tokio"] }
 vt = { path = "../../../mterm/crates/vt" }
+unicode-width = "0.2.3"
 # `ring` y no `aws-lc-rs` (el de serie): compila para Android sin cmake ni clang del NDK.
 russh = { version = "0.66", default-features = false, features = ["ring", "rsa", "flate2"] }
 rand = { version = "0.10", features = ["thread_rng"] }

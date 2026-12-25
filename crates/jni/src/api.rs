@@ -409,10 +409,10 @@ pub extern "system" fn Java_es_mterm_android_core_Native_connSnapshot(env: JNIEn
     arr.into_raw()
 }
 
-/// Texto de la pantalla del pane (copiar).
+/// Texto de la pantalla del pane (copiar); con `unwrap`, uniendo las líneas que partió el agente.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_es_mterm_android_core_Native_connText(mut env: JNIEnv, _: JClass, h: jlong, pane: jint) -> jstring {
-    let text = get::<ConnH>(h).and_then(|c| c.snapshot(pane.max(0) as u32)).map(|s| s.text()).unwrap_or_default();
+pub extern "system" fn Java_es_mterm_android_core_Native_connText(mut env: JNIEnv, _: JClass, h: jlong, pane: jint, unwrap: jboolean) -> jstring {
+    let text = get::<ConnH>(h).and_then(|c| c.snapshot(pane.max(0) as u32)).map(|s| if unwrap != 0 { s.text_unwrapped() } else { s.text() }).unwrap_or_default();
     jstr(&mut env, &text)
 }
 

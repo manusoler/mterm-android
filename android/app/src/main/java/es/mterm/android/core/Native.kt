@@ -63,7 +63,7 @@ object Native {
     @JvmStatic external fun connPoll(h: Long, timeoutMs: Int): String?
     @JvmStatic external fun connWake(h: Long)
     @JvmStatic external fun connSnapshot(h: Long, pane: Int): IntArray?
-    @JvmStatic external fun connText(h: Long, pane: Int): String
+    @JvmStatic external fun connText(h: Long, pane: Int, unwrap: Boolean): String
     @JvmStatic external fun connClose(h: Long)
 
     /** Pantalla de muestra: `data` pasado por la emulación VT, sin conexión. */
