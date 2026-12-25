@@ -14,8 +14,8 @@ android {
         applicationId = "es.mterm.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
         // Solo los ABI para los que se compila el núcleo (ver cargoBuild): una dependencia trae
         // .so de 32 bits y, sin esto, la APK se instalaba en un móvil armeabi-v7a y fallaba
         // al cargar libmterm_mobile. x86_64 (el emulador) solo en debug: en la release eran 4 MiB,

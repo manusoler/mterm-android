@@ -205,7 +205,7 @@ copia de seguridad de Android está desactivada para la app.
 
 ## Estado
 
-Versión 0.1.0. Hechas la app y las fases A0–A2 del [ROADMAP](docs/ROADMAP.md), además de la
+Versión 0.1.1. Hechas la app y las fases A0–A2 del [ROADMAP](docs/ROADMAP.md), además de la
 subida de ficheros (A3). El diseño está en [docs/DESIGN.md](docs/DESIGN.md) y las decisiones,
 en [docs/adr/](docs/adr/).
 
