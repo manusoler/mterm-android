@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img alt="Versión 0.1.0" src="https://img.shields.io/badge/versi%C3%B3n-0.1.0-blue">
+  <img alt="Versión 0.1.1" src="https://img.shields.io/badge/versi%C3%B3n-0.1.1-blue">
   <img alt="Android 8.0 o posterior" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84">
   <img alt="Solo arm64" src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey">
   <img alt="Núcleo en Rust, interfaz en Kotlin y Compose" src="https://img.shields.io/badge/Rust%20%2B%20Kotlin-Compose-orange">
